@@ -2,6 +2,8 @@
 
 An interactive, local-first AWS learning workbench built with **Next.js (App Router, static export)**, **strict TypeScript**, and **Tailwind CSS v4**.
 
+**Live demo:** [aws-task-guide.vercel.app](https://aws-task-guide.vercel.app/)
+
 Learn AWS hands-on by completing real cloud tasks step-by-step—with side-by-side **AWS Console** instructions and **AWS CLI** commands (`bash/zsh` + `PowerShell`), auto-filled region/prefix/account placeholders, expected outputs, troubleshooting, **Interview Quick-Recall Cheat Sheets**, and mandatory **Cleanup Checklists**.
 
 ---
