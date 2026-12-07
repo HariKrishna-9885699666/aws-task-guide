@@ -1,0 +1,176 @@
+{
+  "id": "lambda-deploy-invoke",
+  "order": 6,
+  "title": "Deploy a Lambda function and invoke it",
+  "category": "Compute",
+  "goal": "Create an IAM execution role, deploy a Node.js AWS Lambda function, invoke it with a JSON payload, and clean up all resources.",
+  "whatYouWillBuild": "You will create a minimal IAM execution role for Lambda, package and deploy a tiny Node.js 22 serverless function, invoke it synchronously from the Console and CLI to inspect its response, and delete the function, role, and log group afterward.",
+  "difficulty": "Intermediate",
+  "estimatedMinutes": 25,
+  "costLabel": "Free tier eligible",
+  "services": ["AWS Lambda", "AWS IAM", "Amazon CloudWatch Logs"],
+  "prerequisites": [
+    {
+      "id": "iam-lambda-access",
+      "label": "AWS permissions to create Lambda functions and IAM roles"
+    },
+    {
+      "id": "zip-available",
+      "label": "`zip` CLI available (built-in on macOS/Linux; PowerShell uses `Compress-Archive`)"
+    },
+    {
+      "id": "aws-cli-lambda",
+      "label": "AWS CLI v2 installed and configured",
+      "linkUrl": "https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html",
+      "linkText": "Install AWS CLI"
+    }
+  ],
+  "inputs": [
+    {
+      "placeholder": "<prefix>",
+      "description": "Resource naming prefix from Settings.",
+      "sampleValue": "awsguide-",
+      "settingKey": "prefix"
+    },
+    {
+      "placeholder": "<region>",
+      "description": "AWS region for your Lambda function.",
+      "sampleValue": "ap-south-1",
+      "settingKey": "region"
+    },
+    {
+      "placeholder": "<account-id>",
+      "description": "Your 12-digit AWS account ID.",
+      "sampleValue": "123456789012",
+      "settingKey": "accountId"
+    }
+  ],
+  "steps": [
+    {
+      "id": "create-execution-role",
+      "title": "Create a Lambda IAM execution role",
+      "whatThisDoes": "Creates an IAM role that allows AWS Lambda to assume it and write execution logs to CloudWatch.",
+      "whyItMatters": "Every Lambda function runs with an IAM role rather than static keys. Separating the trust policy (who can assume the role) from permissions (what it can do) is core to AWS security.",
+      "consolePath": ["IAM", "Roles", "Create role", "AWS service → Lambda"],
+      "consoleInstructions": [
+        "Open **IAM → Roles → Create role**.",
+        "Select **AWS service** and choose **Lambda**, then click **Next**.",
+        "Search for and select `AWSLambdaBasicExecutionRole`, then click **Next**.",
+        "Name the role `<prefix>lambda-basic-role` and click **Create role**."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/iam/home#/roles",
+      "cliCommand": "aws iam create-role \\\n  --role-name <prefix>lambda-basic-role \\\n  --assume-role-policy-document '{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}' && \\\naws iam attach-role-policy \\\n  --role-name <prefix>lambda-basic-role \\\n  --policy-arn arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+      "cliCommandPowerShell": "aws iam create-role `\n  --role-name <prefix>lambda-basic-role `\n  --assume-role-policy-document '{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}'; `\naws iam attach-role-policy `\n  --role-name <prefix>lambda-basic-role `\n  --policy-arn arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+      "expectedResult": {
+        "console": "Role `<prefix>lambda-basic-role` appears in IAM Roles with `AWSLambdaBasicExecutionRole` attached.",
+        "cli": "JSON output showing the new role's `Arn`: `arn:aws:iam::<account-id>:role/<prefix>lambda-basic-role`."
+      },
+      "hint": "Wait ~10 seconds after creating an IAM role before creating the Lambda function so IAM propagates globally.",
+      "commonError": {
+        "message": "The role defined for the function cannot be assumed by Lambda.",
+        "cause": "IAM is eventually consistent—Lambda tried to assume the role 2 seconds after creation.",
+        "fix": "Wait 10 seconds and re-run the `create-function` command."
+      },
+      "placeholdersUsed": ["<prefix>", "<account-id>"]
+    },
+    {
+      "id": "package-and-deploy",
+      "title": "Package and deploy the Lambda function",
+      "whatThisDoes": "Creates a tiny `index.mjs` handler, zips it, and deploys it as `<prefix>hello-fn` on Node.js 22.",
+      "whyItMatters": "Understanding how Lambda packages code into a `.zip` archive with a handler entrypoint (`index.handler`) demystifies serverless deployments behind frameworks like SAM or Terraform.",
+      "consolePath": ["AWS Lambda", "Functions", "Create function", "Author from scratch"],
+      "consoleInstructions": [
+        "Open **AWS Lambda → Functions → Create function**.",
+        "Select **Author from scratch**, name it `<prefix>hello-fn`, and choose Runtime **Node.js 22.x**.",
+        "Expand **Change default execution role**, pick **Use an existing role**, and select `<prefix>lambda-basic-role`.",
+        "Click **Create function**, then edit `index.mjs` to return `{ greeting: 'Hello, ' + (event.name || 'AWS') }` and click **Deploy**."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/lambda/home",
+      "cliCommand": "cat <<'EOF' > index.mjs\nexport const handler = async (event) => ({\n  statusCode: 200,\n  greeting: `Hello, ${event?.name || \"AWS\"}!`,\n  region: process.env.AWS_REGION,\n});\nEOF\nzip -q function.zip index.mjs && \\\naws lambda create-function \\\n  --function-name <prefix>hello-fn \\\n  --runtime nodejs22.x \\\n  --role arn:aws:iam::<account-id>:role/<prefix>lambda-basic-role \\\n  --handler index.handler \\\n  --zip-file fileb://function.zip \\\n  --region <region>",
+      "cliCommandPowerShell": "@'\nexport const handler = async (event) => ({\n  statusCode: 200,\n  greeting: `Hello, ${event?.name || \"AWS\"}!`,\n  region: process.env.AWS_REGION,\n});\n'@ | Set-Content index.mjs\nCompress-Archive -Force index.mjs function.zip\naws lambda create-function `\n  --function-name <prefix>hello-fn `\n  --runtime nodejs22.x `\n  --role arn:aws:iam::<account-id>:role/<prefix>lambda-basic-role `\n  --handler index.handler `\n  --zip-file fileb://function.zip `\n  --region <region>",
+      "expectedResult": {
+        "console": "Function `<prefix>hello-fn` is created with State 'Active'.",
+        "cli": "JSON output showing `\"FunctionName\": \"<prefix>hello-fn\"` and `\"Runtime\": \"nodejs22.x\"`."
+      },
+      "hint": "Notice `fileb://function.zip`—the `fileb://` prefix tells AWS CLI to pass raw binary bytes instead of UTF-8 text.",
+      "commonError": {
+        "message": "InvalidParameterValueException: Could not unzip uploaded file.",
+        "cause": "Used `file://` instead of `fileb://`, or `function.zip` wasn't created in the current directory.",
+        "fix": "Ensure `function.zip` exists and use `fileb://function.zip`."
+      },
+      "costNote": "Free tier eligible (1 million requests and 400,000 GB-seconds/month permanently free), but check current limits.",
+      "placeholdersUsed": ["<prefix>", "<account-id>", "<region>"]
+    },
+    {
+      "id": "invoke-lambda",
+      "title": "Invoke the Lambda function and inspect the output",
+      "whatThisDoes": "Calls `<prefix>hello-fn` with a JSON event payload and writes the returned JSON to `response.json`.",
+      "whyItMatters": "Direct invocation lets you test your serverless logic in isolation before connecting API Gateway, SQS, or S3 triggers.",
+      "consolePath": ["AWS Lambda", "Functions", "<prefix>hello-fn", "Test"],
+      "consoleInstructions": [
+        "Open `<prefix>hello-fn` and click the **Test** tab.",
+        "Set Event JSON to `{\"name\": \"Cloud Builder\"}`.",
+        "Click **Test** and expand **Execution result: succeeded**."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/lambda/home",
+      "cliCommand": "aws lambda invoke \\\n  --function-name <prefix>hello-fn \\\n  --cli-binary-format raw-in-base64-out \\\n  --payload '{\"name\":\"Cloud Builder\"}' \\\n  --region <region> \\\n  response.json && cat response.json",
+      "cliCommandPowerShell": "aws lambda invoke `\n  --function-name <prefix>hello-fn `\n  --cli-binary-format raw-in-base64-out `\n  --payload '{\"name\":\"Cloud Builder\"}' `\n  --region <region> `\n  response.json; Get-Content response.json",
+      "expectedResult": {
+        "console": "Execution result shows `{\"statusCode\":200,\"greeting\":\"Hello, Cloud Builder!\",\"region\":\"<region>\"}`.",
+        "cli": "CLI returns `\"StatusCode\": 200` and `cat response.json` prints the JSON greeting."
+      },
+      "hint": "In AWS CLI v2, `--cli-binary-format raw-in-base64-out` lets you pass plain JSON strings to `--payload` without manual base64 encoding.",
+      "commonError": {
+        "message": "Invalid base64: \"{\\\"name\\\":\\\"Cloud Builder\\\"}\"",
+        "cause": "Forgot `--cli-binary-format raw-in-base64-out` on AWS CLI v2.",
+        "fix": "Add `--cli-binary-format raw-in-base64-out` to the invoke command."
+      },
+      "placeholdersUsed": ["<prefix>", "<region>"]
+    }
+  ],
+  "cleanup": [
+    {
+      "id": "delete-lambda-fn",
+      "resource": "Lambda Function",
+      "description": "Delete `<prefix>hello-fn`.",
+      "cliCommand": "aws lambda delete-function --function-name <prefix>hello-fn --region <region>",
+      "cliCommandPowerShell": "aws lambda delete-function --function-name <prefix>hello-fn --region <region>",
+      "consolePath": ["AWS Lambda", "Functions", "Select <prefix>hello-fn", "Actions", "Delete"],
+      "consoleVerify": "`<prefix>hello-fn` no longer appears in Lambda Functions."
+    },
+    {
+      "id": "delete-lambda-logs",
+      "resource": "CloudWatch Log Group",
+      "description": "Delete the auto-created CloudWatch log group so old logs don't linger.",
+      "cliCommand": "aws logs delete-log-group --log-group-name /aws/lambda/<prefix>hello-fn --region <region>",
+      "cliCommandPowerShell": "aws logs delete-log-group --log-group-name /aws/lambda/<prefix>hello-fn --region <region>",
+      "consolePath": ["CloudWatch", "Logs", "Log groups", "/aws/lambda/<prefix>hello-fn", "Delete"],
+      "consoleVerify": "Log group `/aws/lambda/<prefix>hello-fn` is removed."
+    },
+    {
+      "id": "delete-lambda-role",
+      "resource": "IAM Execution Role & local files",
+      "description": "Detach the policy, delete `<prefix>lambda-basic-role`, and remove local temp files.",
+      "cliCommand": "aws iam detach-role-policy --role-name <prefix>lambda-basic-role --policy-arn arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole && \\\naws iam delete-role --role-name <prefix>lambda-basic-role && \\\nrm -f index.mjs function.zip response.json",
+      "cliCommandPowerShell": "aws iam detach-role-policy --role-name <prefix>lambda-basic-role --policy-arn arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole; `\naws iam delete-role --role-name <prefix>lambda-basic-role; `\nRemove-Item -Force -ErrorAction SilentlyContinue index.mjs, function.zip, response.json",
+      "consolePath": ["IAM", "Roles", "Select <prefix>lambda-basic-role", "Delete"],
+      "consoleVerify": "`<prefix>lambda-basic-role` is gone from IAM Roles."
+    }
+  ],
+  "interviewSummary": {
+    "oneLiner": "Create an IAM execution role trusted by `lambda.amazonaws.com`, zip your handler (`index.mjs`), deploy via `create-function` with `fileb://`, invoke with a test payload, and inspect CloudWatch Logs.",
+    "flowSteps": [
+      "Create IAM execution role with `lambda.amazonaws.com` trust + `AWSLambdaBasicExecutionRole`",
+      "Write handler (`index.mjs`) and package into `function.zip`",
+      "Deploy Lambda (`create-function` with runtime, role ARN, handler, `fileb://function.zip`)",
+      "Invoke synchronously (`lambda invoke` + `--cli-binary-format raw-in-base64-out`)",
+      "Cleanup: delete Lambda function, CloudWatch log group, and IAM role"
+    ],
+    "keyTalkingPoints": [
+      "Lambda uses temporary credentials from its IAM execution role—never static AWS access keys.",
+      "IAM is eventually consistent; wait ~10s after creating a role before creating the function.",
+      "Always delete the auto-created `/aws/lambda/<fn>` CloudWatch log group during cleanup."
+    ]
+  },
+  "lastVerified": "2026-12-05"
+}

@@ -1,0 +1,169 @@
+{
+  "id": "s3-cloudfront-static-site",
+  "order": 7,
+  "title": "Host a static site on S3 with CloudFront",
+  "category": "Storage",
+  "goal": "Serve a private S3 static website globally over HTTPS using Amazon CloudFront with Origin Access Control (OAC).",
+  "whatYouWillBuild": "You will upload an `index.html` page to a private S3 bucket, put a CloudFront CDN distribution in front of it using Origin Access Control (OAC) so the bucket stays 100% private, verify HTTPS delivery via the CloudFront domain, and disable and delete everything cleanly.",
+  "difficulty": "Intermediate",
+  "estimatedMinutes": 30,
+  "costLabel": "May cost money",
+  "costNote": "As of 2026-12-05: CloudFront includes 1 TB data transfer out and 10M HTTP/HTTPS requests/month permanently free, and S3 free tier covers 5 GB. However, traffic spikes, invalidations beyond 1,000 paths/month, or exceeding free tier limits will incur charges. Disable and delete the distribution during cleanup.",
+  "services": ["Amazon S3", "Amazon CloudFront"],
+  "prerequisites": [
+    {
+      "id": "s3-basics",
+      "label": "Completed Task 1 (S3 basics) or comfortable creating S3 buckets"
+    },
+    {
+      "id": "aws-cli-cf",
+      "label": "AWS CLI v2 installed and configured",
+      "linkUrl": "https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html",
+      "linkText": "Install AWS CLI"
+    }
+  ],
+  "inputs": [
+    {
+      "placeholder": "<prefix>",
+      "description": "Resource naming prefix from Settings.",
+      "sampleValue": "awsguide-",
+      "settingKey": "prefix"
+    },
+    {
+      "placeholder": "<region>",
+      "description": "AWS region for the private S3 origin bucket.",
+      "sampleValue": "ap-south-1",
+      "settingKey": "region"
+    },
+    {
+      "placeholder": "<unique-suffix>",
+      "description": "Short random suffix for a globally unique bucket name.",
+      "sampleValue": "7319"
+    },
+    {
+      "placeholder": "<distribution-id>",
+      "description": "CloudFront distribution ID returned when you create the distribution (e.g., E1A2B3C4D5E6F7).",
+      "sampleValue": "E1A2B3C4D5E6F7"
+    }
+  ],
+  "steps": [
+    {
+      "id": "create-origin-bucket",
+      "title": "Create a private S3 bucket and upload index.html",
+      "whatThisDoes": "Creates a private S3 bucket (all public access blocked) and uploads a simple `index.html` page.",
+      "whyItMatters": "Modern AWS best practice keeps the S3 bucket completely private—only CloudFront can read from it via Origin Access Control (OAC), giving you HTTPS and edge caching automatically.",
+      "consolePath": ["S3", "Buckets", "Create bucket", "Upload index.html"],
+      "consoleInstructions": [
+        "Open **Amazon S3** and create a bucket named `<prefix>site-<unique-suffix>` in `<region>` with **Block all public access** enabled.",
+        "Create a local `index.html` file and upload it to the root of `<prefix>site-<unique-suffix>`."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/s3/home",
+      "cliCommand": "aws s3api create-bucket \\\n  --bucket <prefix>site-<unique-suffix> \\\n  --region <region> \\\n  --create-bucket-configuration LocationConstraint=<region> && \\\necho '<!doctype html><html><body><h1>Live from S3 + CloudFront!</h1></body></html>' > index.html && \\\naws s3 cp index.html s3://<prefix>site-<unique-suffix>/index.html --content-type text/html --region <region>",
+      "cliCommandPowerShell": "aws s3api create-bucket `\n  --bucket <prefix>site-<unique-suffix> `\n  --region <region> `\n  --create-bucket-configuration LocationConstraint=<region>; `\n'<!doctype html><html><body><h1>Live from S3 + CloudFront!</h1></body></html>' | Set-Content index.html; `\naws s3 cp index.html s3://<prefix>site-<unique-suffix>/index.html --content-type text/html --region <region>",
+      "expectedResult": {
+        "console": "`index.html` appears in `<prefix>site-<unique-suffix>` with Type `html`.",
+        "cli": "Bucket created and `upload: ./index.html to s3://<prefix>site-<unique-suffix>/index.html`."
+      },
+      "hint": "Notice we do NOT enable S3 Static Website Hosting—CloudFront fetches objects directly over the private S3 REST endpoint.",
+      "commonError": {
+        "message": "Browser downloads index.html instead of rendering it",
+        "cause": "Missing `--content-type text/html` metadata on upload.",
+        "fix": "Re-upload with `--content-type text/html`."
+      },
+      "placeholdersUsed": ["<prefix>", "<region>", "<unique-suffix>"]
+    },
+    {
+      "id": "create-cloudfront-distribution",
+      "title": "Create a CloudFront distribution with Origin Access Control",
+      "whatThisDoes": "Creates a CloudFront CDN distribution pointing to your private S3 bucket and configures Origin Access Control (OAC).",
+      "whyItMatters": "CloudFront serves your site over HTTPS from edge locations worldwide and signs its requests to S3 using OAC so nobody can bypass the CDN.",
+      "consolePath": ["CloudFront", "Distributions", "Create distribution"],
+      "consoleInstructions": [
+        "Open **Amazon CloudFront → Distributions → Create distribution**.",
+        "For **Origin domain**, pick `<prefix>site-<unique-suffix>.s3.<region>.amazonaws.com`.",
+        "Under **Origin access**, select **Origin access control settings (recommended)** and click **Create new OAC**.",
+        "Set **Viewer protocol policy** to **Redirect HTTP to HTTPS**.",
+        "Set **Default root object** to `index.html`.",
+        "Click **Create distribution**, then click **Copy policy** on the yellow banner and paste it into your S3 bucket's **Permissions → Bucket policy**."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/cloudfront/v4/home",
+      "cliCommand": "aws cloudfront create-origin-access-control \\\n  --origin-access-control-config '{\"Name\":\"<prefix>oac-<unique-suffix>\",\"SigningProtocol\":\"sigv4\",\"SigningBehavior\":\"always\",\"OriginAccessControlOriginType\":\"s3\"}'\n# Then create the distribution (Console recommended for auto-generating the S3 bucket policy)",
+      "cliCommandPowerShell": "aws cloudfront create-origin-access-control `\n  --origin-access-control-config '{\"Name\":\"<prefix>oac-<unique-suffix>\",\"SigningProtocol\":\"sigv4\",\"SigningBehavior\":\"always\",\"OriginAccessControlOriginType\":\"s3\"}'",
+      "expectedResult": {
+        "console": "Distribution status changes from 'Deploying' to a timestamp (takes 2–4 minutes), and you get a `https://<id>.cloudfront.net` domain.",
+        "cli": "JSON output containing the new `OriginAccessControl` ID."
+      },
+      "hint": "Don't miss the yellow 'The S3 bucket policy needs to be updated' banner right after creating the distribution—without it CloudFront returns 403 AccessDenied.",
+      "commonError": {
+        "message": "403 AccessDenied XML error when visiting the CloudFront URL",
+        "cause": "Either the S3 bucket policy granting CloudFront `s3:GetObject` wasn't saved, or Default root object `index.html` wasn't set.",
+        "fix": "Confirm Default root object is `index.html` and attach the copied CloudFront OAC bucket policy in S3 → Permissions."
+      },
+      "costNote": "CloudFront distributions stay active until disabled and deleted. Free tier covers 1 TB/month transfer, but always clean up unused distributions.",
+      "placeholdersUsed": ["<prefix>", "<region>", "<unique-suffix>"]
+    },
+    {
+      "id": "verify-https-site",
+      "title": "Verify your live HTTPS site via CloudFront",
+      "whatThisDoes": "Requests your `https://<domain>.cloudfront.net` URL and checks the `x-cache` header to see CloudFront caching in action.",
+      "whyItMatters": "Checking response headers (`x-cache: Hit from cloudfront` on the second request) proves your static site is served from the edge with HTTPS.",
+      "consolePath": ["CloudFront", "Distributions", "<distribution-id>", "General", "Distribution domain name"],
+      "consoleInstructions": [
+        "Copy the **Distribution domain name** (e.g., `d111111abcdef8.cloudfront.net`).",
+        "Open `https://<your-cloudfront-domain>` in a new browser tab.",
+        "Confirm you see **Live from S3 + CloudFront!** with a valid HTTPS padlock."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/cloudfront/v4/home",
+      "cliCommand": "aws cloudfront get-distribution --id <distribution-id> --query \"Distribution.DomainName\" --output text",
+      "cliCommandPowerShell": "aws cloudfront get-distribution --id <distribution-id> --query \"Distribution.DomainName\" --output text",
+      "expectedResult": {
+        "console": "Your browser displays 'Live from S3 + CloudFront!' over HTTPS.",
+        "cli": "Prints the `*.cloudfront.net` hostname; running `curl -I https://<domain>` returns `HTTP/2 200`."
+      },
+      "hint": "If you get a DNS error immediately after creation, wait 2–3 minutes for CloudFront edge propagation to finish.",
+      "commonError": {
+        "message": "Distribution is still in progress",
+        "cause": "CloudFront edge deployment takes 2–5 minutes worldwide.",
+        "fix": "Wait until Last modified switches from 'Deploying' to a date/time."
+      },
+      "placeholdersUsed": ["<distribution-id>"]
+    }
+  ],
+  "cleanup": [
+    {
+      "id": "disable-delete-cloudfront",
+      "resource": "CloudFront Distribution",
+      "description": "Disable the distribution first, wait ~2 minutes for status to become Deployed, then Delete it.",
+      "cliCommand": "# In CloudFront, disable first (via Console or update-distribution with Enabled=false), then:\naws cloudfront delete-distribution --id <distribution-id> --if-match <etag>",
+      "cliCommandPowerShell": "# Disable in CloudFront Console first, then:\naws cloudfront delete-distribution --id <distribution-id> --if-match <etag>",
+      "consolePath": ["CloudFront", "Distributions", "Select distribution", "Disable", "Delete"],
+      "consoleVerify": "Distribution no longer appears in CloudFront Distributions."
+    },
+    {
+      "id": "delete-origin-bucket",
+      "resource": "Private S3 Origin Bucket & local index.html",
+      "description": "Empty and delete `<prefix>site-<unique-suffix>` and remove local `index.html`.",
+      "cliCommand": "aws s3 rb s3://<prefix>site-<unique-suffix> --force --region <region> && rm -f index.html",
+      "cliCommandPowerShell": "aws s3 rb s3://<prefix>site-<unique-suffix> --force --region <region>; Remove-Item -Force -ErrorAction SilentlyContinue index.html",
+      "consolePath": ["S3", "Buckets", "Select <prefix>site-<unique-suffix>", "Empty", "Delete"],
+      "consoleVerify": "`<prefix>site-<unique-suffix>` no longer appears in S3 Buckets."
+    }
+  ],
+  "interviewSummary": {
+    "oneLiner": "Host static files in a private S3 bucket (Block Public Access ON), place CloudFront in front using Origin Access Control (OAC) for HTTPS + edge caching, and grant only CloudFront `s3:GetObject` via bucket policy.",
+    "flowSteps": [
+      "Create private S3 bucket (Block Public Access ON) & upload `index.html`",
+      "Create CloudFront distribution with S3 REST origin + Origin Access Control (OAC)",
+      "Enable HTTP → HTTPS redirect & set Default root object = `index.html`",
+      "Attach S3 bucket policy granting `s3:GetObject` strictly to CloudFront's ARN",
+      "Verify `https://<domain>.cloudfront.net` + `x-cache: Hit`",
+      "Cleanup: Disable → wait → Delete CloudFront, then empty & delete S3 bucket"
+    ],
+    "keyTalkingPoints": [
+      "Do NOT enable S3 Static Website Hosting or public buckets—private S3 + CloudFront OAC is the modern AWS best practice.",
+      "OAC signs requests to S3 using SigV4 and replaces legacy OAI.",
+      "CloudFront distributions must be Disabled and fully Deployed before AWS lets you Delete them."
+    ]
+  },
+  "lastVerified": "2026-12-05"
+}

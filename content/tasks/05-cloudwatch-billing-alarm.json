@@ -1,0 +1,162 @@
+{
+  "id": "cloudwatch-billing-alarm",
+  "order": 5,
+  "title": "Set a billing alarm with CloudWatch",
+  "category": "Monitoring",
+  "goal": "Create an SNS topic and a CloudWatch billing alarm in us-east-1 so AWS emails you if estimated charges cross your threshold.",
+  "whatYouWillBuild": "You will enable billing alerts on your AWS account, create an Amazon SNS notification topic subscribed to your email, and wire a CloudWatch Billing Alarm that triggers if monthly estimated charges exceed $5 USD.",
+  "difficulty": "Beginner",
+  "estimatedMinutes": 15,
+  "costLabel": "Free",
+  "services": ["Amazon CloudWatch", "Amazon SNS", "AWS Billing"],
+  "prerequisites": [
+    {
+      "id": "billing-alerts-enabled",
+      "label": "Billing alerts enabled in AWS Billing Preferences (one-time account setting)"
+    },
+    {
+      "id": "aws-cli-cw",
+      "label": "AWS CLI v2 installed and configured",
+      "linkUrl": "https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html",
+      "linkText": "Install AWS CLI"
+    }
+  ],
+  "inputs": [
+    {
+      "placeholder": "<prefix>",
+      "description": "Resource naming prefix from Settings.",
+      "sampleValue": "awsguide-",
+      "settingKey": "prefix"
+    },
+    {
+      "placeholder": "<account-id>",
+      "description": "Your 12-digit AWS account ID.",
+      "sampleValue": "123456789012",
+      "settingKey": "accountId"
+    },
+    {
+      "placeholder": "<your-email>",
+      "description": "Email address that will receive billing alerts.",
+      "sampleValue": "you@example.com"
+    }
+  ],
+  "steps": [
+    {
+      "id": "enable-billing-alerts",
+      "title": "Enable CloudWatch billing alerts in Billing Preferences",
+      "whatThisDoes": "Turns on the AWS account setting that publishes your estimated monthly charges as a CloudWatch metric.",
+      "whyItMatters": "Without this toggle enabled, CloudWatch never receives `EstimatedCharges` data points and your billing alarm stays stuck in `INSUFFICIENT_DATA`.",
+      "consolePath": ["Billing and Cost Management", "Billing preferences", "Alert preferences"],
+      "consoleInstructions": [
+        "Open **Billing and Cost Management** from the top-right account menu.",
+        "In the left sidebar, click **Billing preferences**.",
+        "Under **Alert preferences**, click **Edit**, check **Receive CloudWatch billing alerts**, and click **Update**."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/billing/home#/preferences",
+      "cliCommand": "# Billing alert preference must be enabled once in the AWS Billing Console.\n# Verify billing metrics exist in us-east-1:\naws cloudwatch list-metrics --namespace AWS/Billing --region us-east-1",
+      "cliCommandPowerShell": "# Billing alert preference must be enabled once in the AWS Billing Console.\naws cloudwatch list-metrics --namespace AWS/Billing --region us-east-1",
+      "expectedResult": {
+        "console": "Alert preferences shows 'Receive CloudWatch billing alerts: Enabled'.",
+        "cli": "JSON output containing a `Metrics` list with `EstimatedCharges` (may take up to 15 minutes on a brand-new account)."
+      },
+      "hint": "Billing metrics ALWAYS live in `us-east-1` (N. Virginia), regardless of which region you use for your resources.",
+      "commonError": {
+        "message": "You need permissions to view Billing Preferences",
+        "cause": "IAM users cannot access Billing unless 'IAM user and role access to Billing information' is enabled by the root account.",
+        "fix": "Enable IAM Billing access in Account Settings once, or complete this step with an authorized billing admin."
+      },
+      "placeholdersUsed": []
+    },
+    {
+      "id": "create-sns-topic",
+      "title": "Create an SNS topic and subscribe your email",
+      "whatThisDoes": "Creates an Amazon SNS topic in `us-east-1` and sends a subscription confirmation email to `<your-email>`.",
+      "whyItMatters": "CloudWatch Alarms do not email you directly—they publish to an SNS topic, which fans out notifications to email, SMS, or Slack.",
+      "consolePath": ["Amazon SNS", "Topics", "Create topic", "Create subscription"],
+      "consoleInstructions": [
+        "Switch your AWS Console region to **US East (N. Virginia) us-east-1**.",
+        "Open **Amazon SNS → Topics → Create topic**, pick **Standard**, name it `<prefix>billing-alerts`, and click **Create topic**.",
+        "Click **Create subscription**, choose Protocol **Email**, enter `<your-email>`, and click **Create subscription**.",
+        "Open your inbox and click **Confirm subscription** in the AWS email."
+      ],
+      "consoleLink": "https://us-east-1.console.aws.amazon.com/sns/v3/home?region=us-east-1#/topics",
+      "cliCommand": "aws sns create-topic --name <prefix>billing-alerts --region us-east-1 && \\\naws sns subscribe \\\n  --topic-arn arn:aws:sns:us-east-1:<account-id>:<prefix>billing-alerts \\\n  --protocol email \\\n  --notification-endpoint <your-email> \\\n  --region us-east-1",
+      "cliCommandPowerShell": "aws sns create-topic --name <prefix>billing-alerts --region us-east-1; `\naws sns subscribe `\n  --topic-arn arn:aws:sns:us-east-1:<account-id>:<prefix>billing-alerts `\n  --protocol email `\n  --notification-endpoint <your-email> `\n  --region us-east-1",
+      "expectedResult": {
+        "console": "After clicking the confirmation link in your email, Subscription status changes to 'Confirmed'.",
+        "cli": "JSON output showing `TopicArn` and `\"SubscriptionArn\": \"pending confirmation\"` until you click the email link."
+      },
+      "hint": "Don't forget to click the confirmation link in your email inbox—unconfirmed SNS subscriptions never receive alerts.",
+      "commonError": {
+        "message": "NotFound: Topic does not exist",
+        "cause": "The SNS topic was created in a region other than `us-east-1`.",
+        "fix": "Ensure `--region us-east-1` is passed on both `create-topic` and `subscribe`."
+      },
+      "placeholdersUsed": ["<prefix>", "<account-id>", "<your-email>"]
+    },
+    {
+      "id": "create-billing-alarm",
+      "title": "Create the CloudWatch billing alarm ($5 threshold)",
+      "whatThisDoes": "Creates a CloudWatch Alarm that checks `EstimatedCharges` every 6 hours and emails your SNS topic if charges exceed $5 USD.",
+      "whyItMatters": "A low-threshold alarm catches forgotten resources early—within hours instead of at the end of the billing month.",
+      "consolePath": ["CloudWatch (us-east-1)", "Alarms", "Billing", "Create alarm"],
+      "consoleInstructions": [
+        "Stay in **us-east-1** and open **CloudWatch → Alarms → Billing → Create alarm**.",
+        "Click **Select metric → Billing → Total Estimated Charge → USD**.",
+        "Set Condition: **Static**, **Greater than**, threshold **5**.",
+        "Under Notification, select existing SNS topic `<prefix>billing-alerts`.",
+        "Name the alarm `<prefix>monthly-spend-5usd` and click **Create alarm**."
+      ],
+      "consoleLink": "https://us-east-1.console.aws.amazon.com/cloudwatch/home?region=us-east-1#alarmsV2:",
+      "cliCommand": "aws cloudwatch put-metric-alarm \\\n  --alarm-name <prefix>monthly-spend-5usd \\\n  --alarm-description \"Alert when estimated AWS charges exceed 5 USD\" \\\n  --metric-name EstimatedCharges \\\n  --namespace AWS/Billing \\\n  --statistic Maximum \\\n  --period 21600 \\\n  --threshold 5 \\\n  --comparison-operator GreaterThanThreshold \\\n  --dimensions Name=Currency,Value=USD \\\n  --evaluation-periods 1 \\\n  --alarm-actions arn:aws:sns:us-east-1:<account-id>:<prefix>billing-alerts \\\n  --region us-east-1",
+      "cliCommandPowerShell": "aws cloudwatch put-metric-alarm `\n  --alarm-name <prefix>monthly-spend-5usd `\n  --alarm-description \"Alert when estimated AWS charges exceed 5 USD\" `\n  --metric-name EstimatedCharges `\n  --namespace AWS/Billing `\n  --statistic Maximum `\n  --period 21600 `\n  --threshold 5 `\n  --comparison-operator GreaterThanThreshold `\n  --dimensions Name=Currency,Value=USD `\n  --evaluation-periods 1 `\n  --alarm-actions arn:aws:sns:us-east-1:<account-id>:<prefix>billing-alerts `\n  --region us-east-1",
+      "expectedResult": {
+        "console": "The alarm `<prefix>monthly-spend-5usd` appears in CloudWatch Alarms with state 'OK' (or 'Insufficient data' briefly while first data point arrives).",
+        "cli": "Command exits with status 0. Verify with `aws cloudwatch describe-alarms --alarm-names <prefix>monthly-spend-5usd --region us-east-1`."
+      },
+      "hint": "Keep this alarm active! You get 10 CloudWatch alarm metrics free permanently, so leaving it on protects your account.",
+      "commonError": {
+        "message": "InvalidParameterValue: AlarmActions ARN is invalid",
+        "cause": "The `<account-id>` placeholder was not replaced in the SNS topic ARN.",
+        "fix": "Set your 12-digit Account ID in Settings and re-copy the command."
+      },
+      "placeholdersUsed": ["<prefix>", "<account-id>"]
+    }
+  ],
+  "cleanup": [
+    {
+      "id": "optional-delete-alarm",
+      "resource": "CloudWatch Billing Alarm (Optional — Recommended to keep!)",
+      "description": "We recommend keeping your billing alarm active because it's free and protects you. Only run this if you want to tear down the practice resources.",
+      "cliCommand": "aws cloudwatch delete-alarms --alarm-names <prefix>monthly-spend-5usd --region us-east-1",
+      "cliCommandPowerShell": "aws cloudwatch delete-alarms --alarm-names <prefix>monthly-spend-5usd --region us-east-1",
+      "consolePath": ["CloudWatch (us-east-1)", "Alarms", "Select alarm", "Actions", "Delete"],
+      "consoleVerify": "Alarm no longer appears under CloudWatch Alarms (or intentionally kept for ongoing cost safety)."
+    },
+    {
+      "id": "optional-delete-sns",
+      "resource": "SNS Billing Alerts Topic (Optional)",
+      "description": "Delete the SNS topic if you also deleted the billing alarm above.",
+      "cliCommand": "aws sns delete-topic --topic-arn arn:aws:sns:us-east-1:<account-id>:<prefix>billing-alerts --region us-east-1",
+      "cliCommandPowerShell": "aws sns delete-topic --topic-arn arn:aws:sns:us-east-1:<account-id>:<prefix>billing-alerts --region us-east-1",
+      "consolePath": ["Amazon SNS (us-east-1)", "Topics", "Select topic", "Delete"],
+      "consoleVerify": "`<prefix>billing-alerts` no longer appears in SNS Topics."
+    }
+  ],
+  "interviewSummary": {
+    "oneLiner": "Enable CloudWatch billing metrics in Billing Preferences, create an SNS topic in `us-east-1` subscribed to your email, and wire a CloudWatch `EstimatedCharges` alarm to alert on threshold breaches.",
+    "flowSteps": [
+      "Enable 'Receive CloudWatch billing alerts' in AWS Billing Preferences",
+      "Switch to `us-east-1` (all AWS billing metrics live there)",
+      "Create SNS topic and confirm email subscription",
+      "Create CloudWatch Alarm on `AWS/Billing` → `EstimatedCharges` > $5 USD",
+      "Keep alarm active permanently (10 alarms are always free)"
+    ],
+    "keyTalkingPoints": [
+      "AWS billing metrics (`AWS/Billing` / `EstimatedCharges`) are ONLY published in `us-east-1` regardless of where resources run.",
+      "CloudWatch Alarms publish to SNS topics; unconfirmed SNS email subscriptions silently drop alerts.",
+      "For production, combine CloudWatch billing alarms with AWS Budgets for forecasted-spend alerts."
+    ]
+  },
+  "lastVerified": "2026-12-05"
+}

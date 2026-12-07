@@ -1,0 +1,400 @@
+{
+  "id": "deploy-react-app-aws",
+  "order": 8,
+  "title": "Deploy a static React app to AWS (S3 + CloudFront + SPA Routing)",
+  "category": "Storage",
+  "goal": "Build a production React SPA locally, deploy it to a private S3 bucket behind CloudFront HTTPS with proper caching, client-side SPA routing, and live cache invalidation.",
+  "whatYouWillBuild": "You will scaffold and build a real Vite + React application, upload its hashed assets and `index.html` with production cache headers to a private S3 bucket, put an Amazon CloudFront CDN in front of it using Origin Access Control (OAC), configure SPA fallback routing so deep links work on page refresh, push a v2 update with CloudFront invalidation, and cleanly tear down every resource afterward.",
+  "difficulty": "Intermediate",
+  "estimatedMinutes": 45,
+  "costLabel": "May cost money",
+  "costNote": "As of 2026-12-05: CloudFront permanently includes 1 TB/month data transfer out, 10M HTTP/HTTPS requests, and 1,000 invalidation paths/month free. S3 free tier includes 5 GB storage. Exceeding free tier limits or leaving high-traffic distributions running will incur charges. Complete the cleanup checklist when done.",
+  "services": ["Amazon S3", "Amazon CloudFront", "AWS IAM (Bucket Policy)"],
+  "prerequisites": [
+    {
+      "id": "node-installed",
+      "label": "Node.js 18+ and npm installed locally (`node -v`)"
+    },
+    {
+      "id": "aws-account-react",
+      "label": "AWS account access with S3 and CloudFront permissions"
+    },
+    {
+      "id": "aws-cli-react",
+      "label": "AWS CLI v2 installed and configured (`aws configure`)",
+      "linkUrl": "https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html",
+      "linkText": "Install AWS CLI"
+    },
+    {
+      "id": "account-id-set",
+      "label": "Your 12-digit AWS Account ID saved in Settings (used in the S3 bucket policy ARN)"
+    }
+  ],
+  "inputs": [
+    {
+      "placeholder": "<prefix>",
+      "description": "Resource naming prefix from Settings so your bucket and OAC are easy to identify.",
+      "sampleValue": "awsguide-",
+      "settingKey": "prefix"
+    },
+    {
+      "placeholder": "<region>",
+      "description": "AWS region for the private S3 origin bucket.",
+      "sampleValue": "ap-south-1",
+      "settingKey": "region"
+    },
+    {
+      "placeholder": "<account-id>",
+      "description": "Your 12-digit AWS Account ID used to scope the S3 bucket policy strictly to your CloudFront distribution.",
+      "sampleValue": "123456789012",
+      "settingKey": "accountId"
+    },
+    {
+      "placeholder": "<unique-suffix>",
+      "description": "Short 4-6 character suffix (e.g. 9042) to make your S3 bucket name globally unique.",
+      "sampleValue": "9042"
+    },
+    {
+      "placeholder": "<oac-id>",
+      "description": "CloudFront Origin Access Control ID returned in Step 5 (e.g. E2QWRUHEXAMPLE).",
+      "sampleValue": "E2QWRUHEXAMPLE"
+    },
+    {
+      "placeholder": "<distribution-id>",
+      "description": "CloudFront Distribution ID returned in Step 6 (e.g. E1A2B3C4D5E6F7).",
+      "sampleValue": "E1A2B3C4D5E6F7"
+    },
+    {
+      "placeholder": "<cloudfront-domain>",
+      "description": "CloudFront domain name returned in Step 6 (e.g. d111111abcdef8.cloudfront.net).",
+      "sampleValue": "d111111abcdef8.cloudfront.net"
+    }
+  ],
+  "steps": [
+    {
+      "id": "build-react-app",
+      "title": "Create and build a production React app locally",
+      "whatThisDoes": "Scaffolds a Vite + React TypeScript app locally and runs `npm run build` to generate a static production bundle in `dist/`.",
+      "whyItMatters": "Static React apps compile into plain HTML, CSS, and content-hashed JS files (`index-a1b2c3.js`). Because there is no Node.js server needed at runtime, S3 + CloudFront can host it globally for pennies.",
+      "consolePath": ["Local terminal", "Create Vite React app", "npm run build", "dist/"],
+      "consoleInstructions": [
+        "Open a terminal in your projects folder.",
+        "Create a new React app using Vite (`npm create vite@latest my-aws-react-app -- --template react-ts`).",
+        "Install dependencies and run `npm run build`.",
+        "Confirm a `dist/` folder is created containing `index.html` and an `assets/` directory with hashed `.js` and `.css` files."
+      ],
+      "consoleLink": "https://vite.dev/guide/",
+      "cliCommand": "npm create vite@latest my-aws-react-app -- --template react-ts && \\\ncd my-aws-react-app && \\\nnpm install && \\\nnpm run build && \\\nls -la dist dist/assets",
+      "cliCommandPowerShell": "npm create vite@latest my-aws-react-app -- --template react-ts; `\nSet-Location my-aws-react-app; `\nnpm install; `\nnpm run build; `\nGet-ChildItem dist, dist/assets",
+      "expectedResult": {
+        "console": "Vite finishes building in ~1-3 seconds and creates `dist/index.html` plus `dist/assets/index-*.js` and `index-*.css`.",
+        "cli": "Terminal prints `✓ built in ...s` and lists `dist/index.html` alongside content-hashed files in `dist/assets/`."
+      },
+      "hint": "If you already have your own React app (Vite or Next.js static export), you can skip scaffolding and just run its build command (`dist/` or `out/`).",
+      "commonError": {
+        "message": "npm error could not determine executable to run / node version too old",
+        "cause": "Vite requires Node.js 18+ (or 20+ for latest templates).",
+        "fix": "Run `node -v` to verify your Node version and upgrade to Node 20 LTS or 22 LTS if needed."
+      },
+      "placeholdersUsed": []
+    },
+    {
+      "id": "create-private-s3-bucket",
+      "title": "Create a private S3 origin bucket",
+      "whatThisDoes": "Creates an S3 bucket named `<prefix>react-app-<unique-suffix>` in `<region>` with Block Public Access enabled.",
+      "whyItMatters": "Keeping your S3 bucket completely private ensures users can only access your React app through CloudFront over HTTPS—never directly through unencrypted or uncached S3 URLs.",
+      "consolePath": ["Amazon S3", "Buckets", "Create bucket", "Block all public access"],
+      "consoleInstructions": [
+        "Open the **Amazon S3** console and confirm your region is `<region>`.",
+        "Click **Create bucket**.",
+        "Set **Bucket name** to `<prefix>react-app-<unique-suffix>`.",
+        "Keep **Block all public access** checked (do NOT make the bucket public).",
+        "Keep **Static website hosting** disabled—CloudFront reads from the private S3 REST endpoint.",
+        "Click **Create bucket**."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/s3/home",
+      "cliCommand": "aws s3api create-bucket \\\n  --bucket <prefix>react-app-<unique-suffix> \\\n  --region <region> \\\n  --create-bucket-configuration LocationConstraint=<region>",
+      "cliCommandPowerShell": "aws s3api create-bucket `\n  --bucket <prefix>react-app-<unique-suffix> `\n  --region <region> `\n  --create-bucket-configuration LocationConstraint=<region>",
+      "expectedResult": {
+        "console": "Green banner confirms bucket creation and `<prefix>react-app-<unique-suffix>` shows Access: 'Bucket and objects not public'.",
+        "cli": "JSON output containing `\"Location\"` pointing to your new bucket."
+      },
+      "hint": "If your Settings region is `us-east-1`, omit `--create-bucket-configuration LocationConstraint=us-east-1`.",
+      "commonError": {
+        "message": "BucketAlreadyExists: The requested bucket name is not available.",
+        "cause": "Another AWS account already uses that bucket name globally.",
+        "fix": "Pick a new `<unique-suffix>` (e.g. random 5 digits) and re-run."
+      },
+      "placeholdersUsed": ["<prefix>", "<region>", "<unique-suffix>"]
+    },
+    {
+      "id": "sync-hashed-assets",
+      "title": "Upload hashed static assets with 1-year immutable caching",
+      "whatThisDoes": "Syncs everything inside `dist/` EXCEPT `index.html` to S3 with `Cache-Control: public, max-age=31536000, immutable`.",
+      "whyItMatters": "Vite puts a content hash in every JS/CSS filename (`index-B4x9kL.js`). Because a new build always produces new filenames, browsers and CloudFront can safely cache those assets for a full year for instant repeat loads.",
+      "consolePath": ["Amazon S3", "Buckets", "<prefix>react-app-<unique-suffix>", "Upload", "Properties → Metadata"],
+      "consoleInstructions": [
+        "Open `<prefix>react-app-<unique-suffix>` and click **Upload**.",
+        "Upload the `assets/` folder (and any icons/images in `dist/`, excluding `index.html`).",
+        "Expand **Properties → Metadata → Add metadata**, select **System defined**, key **Cache-Control**, value `public, max-age=31536000, immutable`.",
+        "Click **Upload**."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/s3/home",
+      "cliCommand": "aws s3 sync dist/ s3://<prefix>react-app-<unique-suffix>/ \\\n  --delete \\\n  --exclude \"index.html\" \\\n  --cache-control \"public,max-age=31536000,immutable\" \\\n  --region <region>",
+      "cliCommandPowerShell": "aws s3 sync dist/ s3://<prefix>react-app-<unique-suffix>/ `\n  --delete `\n  --exclude \"index.html\" `\n  --cache-control \"public,max-age=31536000,immutable\" `\n  --region <region>",
+      "expectedResult": {
+        "console": "Upload succeeds and `assets/` appears inside your S3 bucket.",
+        "cli": "Terminal prints `upload: dist/assets/...` for each JS/CSS/SVG asset."
+      },
+      "hint": "The `--delete` flag automatically removes stale asset files from previous deploys so your bucket stays clean.",
+      "commonError": {
+        "message": "The user-provided path dist/ does not exist.",
+        "cause": "Your terminal is not inside the `my-aws-react-app` directory.",
+        "fix": "Run `cd my-aws-react-app` first, verify `ls dist/`, then re-run `aws s3 sync`."
+      },
+      "costNote": "Free tier eligible (5 GB S3 storage, 2,000 PUT requests/month), but check current limits.",
+      "placeholdersUsed": ["<prefix>", "<region>", "<unique-suffix>"]
+    },
+    {
+      "id": "upload-index-no-cache",
+      "title": "Upload index.html with no-cache headers",
+      "whatThisDoes": "Uploads `dist/index.html` separately with `Cache-Control: no-cache, no-store, must-revalidate` and explicit `text/html` content type.",
+      "whyItMatters": "`index.html` is the entrypoint that points to your hashed JS/CSS bundles. Never caching `index.html` aggressively ensures users always pick up your newest React release immediately instead of loading stale code.",
+      "consolePath": ["Amazon S3", "Buckets", "<prefix>react-app-<unique-suffix>", "Upload index.html"],
+      "consoleInstructions": [
+        "Click **Upload → Add files** and pick `dist/index.html`.",
+        "Expand **Properties → Metadata → Add metadata**: set **Cache-Control** to `no-cache, no-store, must-revalidate`.",
+        "Verify **Content-Type** is `text/html` and click **Upload**."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/s3/home",
+      "cliCommand": "aws s3 cp dist/index.html s3://<prefix>react-app-<unique-suffix>/index.html \\\n  --cache-control \"no-cache,no-store,must-revalidate\" \\\n  --content-type \"text/html; charset=utf-8\" \\\n  --region <region>",
+      "cliCommandPowerShell": "aws s3 cp dist/index.html s3://<prefix>react-app-<unique-suffix>/index.html `\n  --cache-control \"no-cache,no-store,must-revalidate\" `\n  --content-type \"text/html; charset=utf-8\" `\n  --region <region>",
+      "expectedResult": {
+        "console": "`index.html` appears at the bucket root with Cache-Control metadata set.",
+        "cli": "Terminal prints: `upload: dist/index.html to s3://<prefix>react-app-<unique-suffix>/index.html`."
+      },
+      "hint": "Splitting the upload into two commands (1-year cache for hashed assets, no-cache for `index.html`) is the gold-standard SPA deployment pattern used in CI/CD pipelines.",
+      "commonError": {
+        "message": "Browser displays raw HTML text or downloads index.html",
+        "cause": "Wrong `Content-Type` header (e.g. `application/octet-stream`).",
+        "fix": "Ensure `--content-type \"text/html; charset=utf-8\"` is passed."
+      },
+      "placeholdersUsed": ["<prefix>", "<region>", "<unique-suffix>"]
+    },
+    {
+      "id": "create-oac",
+      "title": "Create a CloudFront Origin Access Control (OAC)",
+      "whatThisDoes": "Creates a SigV4 Origin Access Control that lets CloudFront authenticate requests to your private S3 bucket.",
+      "whyItMatters": "OAC replaces the legacy Origin Access Identity (OAI). It signs every CloudFront-to-S3 request with AWS Signature Version 4 and works with SSE-KMS encryption and all AWS regions.",
+      "consolePath": ["Amazon CloudFront", "Security", "Origin access", "Create control setting"],
+      "consoleInstructions": [
+        "Open the **Amazon CloudFront** console (CloudFront is global).",
+        "In the left sidebar under **Security**, click **Origin access**.",
+        "Click **Create control setting**.",
+        "Name it `<prefix>react-oac-<unique-suffix>`, keep **Sign requests (recommended)** and Origin type **S3**, then click **Create**.",
+        "Note the generated **Control ID** (`<oac-id>`)."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/cloudfront/v4/home#/originaccess",
+      "cliCommand": "aws cloudfront create-origin-access-control \\\n  --origin-access-control-config '{\"Name\":\"<prefix>react-oac-<unique-suffix>\",\"Description\":\"OAC for private React S3 origin\",\"SigningProtocol\":\"sigv4\",\"SigningBehavior\":\"always\",\"OriginAccessControlOriginType\":\"s3\"}' \\\n  --query \"OriginAccessControl.Id\" --output text",
+      "cliCommandPowerShell": "aws cloudfront create-origin-access-control `\n  --origin-access-control-config '{\"Name\":\"<prefix>react-oac-<unique-suffix>\",\"Description\":\"OAC for private React S3 origin\",\"SigningProtocol\":\"sigv4\",\"SigningBehavior\":\"always\",\"OriginAccessControlOriginType\":\"s3\"}' `\n  --query \"OriginAccessControl.Id\" --output text",
+      "expectedResult": {
+        "console": "`<prefix>react-oac-<unique-suffix>` appears in Origin access with Signing behavior 'Always'.",
+        "cli": "Prints the new OAC ID (like `E2QWRUHEXAMPLE`)—save this as `<oac-id>` for the next step."
+      },
+      "hint": "OACs are free and reusable; you can also create one inline while creating the CloudFront distribution in the Console.",
+      "commonError": {
+        "message": "OriginAccessControlAlreadyExists",
+        "cause": "An OAC with that exact name already exists in your account.",
+        "fix": "Run `aws cloudfront list-origin-access-controls` to reuse its ID or pick a new suffix."
+      },
+      "placeholdersUsed": ["<prefix>", "<unique-suffix>"]
+    },
+    {
+      "id": "create-cloudfront-dist",
+      "title": "Create the CloudFront distribution with HTTPS & default root object",
+      "whatThisDoes": "Provisions a global CloudFront CDN distribution wired to your private S3 bucket with HTTP-to-HTTPS redirect, Brotli/Gzip compression, and `index.html` as the default root object.",
+      "whyItMatters": "CloudFront terminates TLS/HTTPS at edge locations near your users, compresses your React bundle automatically, and caches assets worldwide.",
+      "consolePath": ["Amazon CloudFront", "Distributions", "Create distribution"],
+      "consoleInstructions": [
+        "Go to **CloudFront → Distributions → Create distribution**.",
+        "For **Origin domain**, choose `<prefix>react-app-<unique-suffix>.s3.<region>.amazonaws.com`.",
+        "Under **Origin access**, select **Origin access control settings (recommended)** and pick `<prefix>react-oac-<unique-suffix>`.",
+        "Under **Default cache behavior**, set **Viewer protocol policy** to **Redirect HTTP to HTTPS** and keep **Compress objects automatically** enabled.",
+        "Under **Web Application Firewall (WAF)**, choose **Do not enable security protections** (WAF adds monthly cost; skip for personal learning).",
+        "Under **Settings → Default root object**, type `index.html`.",
+        "Click **Create distribution** and record the **Distribution ID** (`<distribution-id>`) and **Domain name** (`<cloudfront-domain>`)."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/cloudfront/v4/home#/distributions",
+      "cliCommand": "cat <<'EOF' > cf-config.json\n{\n  \"CallerReference\": \"<prefix>react-<unique-suffix>\",\n  \"Comment\": \"Static React SPA via OAC\",\n  \"Enabled\": true,\n  \"DefaultRootObject\": \"index.html\",\n  \"Origins\": {\n    \"Quantity\": 1,\n    \"Items\": [\n      {\n        \"Id\": \"s3-react-origin\",\n        \"DomainName\": \"<prefix>react-app-<unique-suffix>.s3.<region>.amazonaws.com\",\n        \"OriginAccessControlId\": \"<oac-id>\",\n        \"S3OriginConfig\": { \"OriginAccessIdentity\": \"\" }\n      }\n    ]\n  },\n  \"DefaultCacheBehavior\": {\n    \"TargetOriginId\": \"s3-react-origin\",\n    \"ViewerProtocolPolicy\": \"redirect-to-https\",\n    \"Compress\": true,\n    \"AllowedMethods\": { \"Quantity\": 2, \"Items\": [\"GET\", \"HEAD\"] },\n    \"CachePolicyId\": \"658327ea-f89d-4fab-a63d-7e88639e58f6\"\n  }\n}\nEOF\naws cloudfront create-distribution --distribution-config file://cf-config.json \\\n  --query \"Distribution.{Id:Id,DomainName:DomainName,Status:Status}\"",
+      "cliCommandPowerShell": "@'\n{\n  \"CallerReference\": \"<prefix>react-<unique-suffix>\",\n  \"Comment\": \"Static React SPA via OAC\",\n  \"Enabled\": true,\n  \"DefaultRootObject\": \"index.html\",\n  \"Origins\": {\n    \"Quantity\": 1,\n    \"Items\": [\n      {\n        \"Id\": \"s3-react-origin\",\n        \"DomainName\": \"<prefix>react-app-<unique-suffix>.s3.<region>.amazonaws.com\",\n        \"OriginAccessControlId\": \"<oac-id>\",\n        \"S3OriginConfig\": { \"OriginAccessIdentity\": \"\" }\n      }\n    ]\n  },\n  \"DefaultCacheBehavior\": {\n    \"TargetOriginId\": \"s3-react-origin\",\n    \"ViewerProtocolPolicy\": \"redirect-to-https\",\n    \"Compress\": true,\n    \"AllowedMethods\": { \"Quantity\": 2, \"Items\": [\"GET\", \"HEAD\"] },\n    \"CachePolicyId\": \"658327ea-f89d-4fab-a63d-7e88639e58f6\"\n  }\n}\n'@ | Set-Content cf-config.json\naws cloudfront create-distribution --distribution-config file://cf-config.json --query \"Distribution.{Id:Id,DomainName:DomainName,Status:Status}\"",
+      "expectedResult": {
+        "console": "Distribution is created with status 'Deploying' and shows a `d*.cloudfront.net` domain name.",
+        "cli": "JSON output with `Id` (`<distribution-id>`), `DomainName` (`<cloudfront-domain>`), and `Status: \"InProgress\"`."
+      },
+      "hint": "`658327ea-f89d-4fab-a63d-7e88639e58f6` is AWS's official managed `CachingOptimized` policy ID—it honors your S3 `Cache-Control` headers cleanly.",
+      "commonError": {
+        "message": "InvalidArgument: OriginAccessControlId is invalid",
+        "cause": "Forgot to replace `<oac-id>` in `cf-config.json` with the ID from Step 5.",
+        "fix": "Paste the exact OAC ID (e.g. `E2QWRUHEXAMPLE`) into `cf-config.json` and re-run."
+      },
+      "costNote": "Make sure WAF is NOT enabled during creation—AWS WAF costs $5+/month even with zero traffic. CloudFront itself includes 1 TB/month free.",
+      "placeholdersUsed": ["<prefix>", "<region>", "<unique-suffix>", "<oac-id>"]
+    },
+    {
+      "id": "attach-s3-oac-policy",
+      "title": "Attach the S3 bucket policy allowing ONLY your CloudFront distribution",
+      "whatThisDoes": "Grants `s3:GetObject` on `<prefix>react-app-<unique-suffix>/*` exclusively to `cloudfront.amazonaws.com` when the request comes from your exact `<distribution-id>`.",
+      "whyItMatters": "Without this bucket policy, CloudFront receives `403 AccessDenied` from S3. Scoping it with `AWS:SourceArn` prevents any other AWS account's CloudFront distribution from reading your private bucket.",
+      "consolePath": ["Amazon S3", "Buckets", "<prefix>react-app-<unique-suffix>", "Permissions", "Bucket policy"],
+      "consoleInstructions": [
+        "Open your bucket `<prefix>react-app-<unique-suffix>` in the **Amazon S3** console.",
+        "Click the **Permissions** tab, scroll to **Bucket policy**, and click **Edit**.",
+        "Paste the policy JSON granting `s3:GetObject` to `cloudfront.amazonaws.com` with Condition `AWS:SourceArn` matching your distribution ARN (or use the 'Copy policy' button from CloudFront).",
+        "Click **Save changes**."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/s3/home",
+      "cliCommand": "cat <<'EOF' > bucket-policy.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"AllowCloudFrontOACReadOnly\",\n      \"Effect\": \"Allow\",\n      \"Principal\": { \"Service\": \"cloudfront.amazonaws.com\" },\n      \"Action\": \"s3:GetObject\",\n      \"Resource\": \"arn:aws:s3:::<prefix>react-app-<unique-suffix>/*\",\n      \"Condition\": {\n        \"StringEquals\": {\n          \"AWS:SourceArn\": \"arn:aws:cloudfront::<account-id>:distribution/<distribution-id>\"\n        }\n      }\n    }\n  ]\n}\nEOF\naws s3api put-bucket-policy \\\n  --bucket <prefix>react-app-<unique-suffix> \\\n  --policy file://bucket-policy.json \\\n  --region <region>",
+      "cliCommandPowerShell": "@'\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"AllowCloudFrontOACReadOnly\",\n      \"Effect\": \"Allow\",\n      \"Principal\": { \"Service\": \"cloudfront.amazonaws.com\" },\n      \"Action\": \"s3:GetObject\",\n      \"Resource\": \"arn:aws:s3:::<prefix>react-app-<unique-suffix>/*\",\n      \"Condition\": {\n        \"StringEquals\": {\n          \"AWS:SourceArn\": \"arn:aws:cloudfront::<account-id>:distribution/<distribution-id>\"\n        }\n      }\n    }\n  ]\n}\n'@ | Set-Content bucket-policy.json\naws s3api put-bucket-policy --bucket <prefix>react-app-<unique-suffix> --policy file://bucket-policy.json --region <region>",
+      "expectedResult": {
+        "console": "Bucket policy saves cleanly and bucket access badge remains 'Bucket and objects not public'.",
+        "cli": "Command exits with status 0 and no errors."
+      },
+      "hint": "Double-check that `<account-id>` is filled in Settings and `<distribution-id>` matches Step 6 exactly.",
+      "commonError": {
+        "message": "MalformedPolicy: Invalid resource or ARN syntax",
+        "cause": "A placeholder like `<account-id>` or `<distribution-id>` was left unreplaced in `bucket-policy.json`.",
+        "fix": "Inspect `bucket-policy.json`, replace any remaining `<...>` tokens, and re-run `put-bucket-policy`."
+      },
+      "placeholdersUsed": ["<prefix>", "<region>", "<unique-suffix>", "<account-id>", "<distribution-id>"]
+    },
+    {
+      "id": "configure-spa-routing",
+      "title": "Configure SPA client-side routing (403 & 404 → /index.html)",
+      "whatThisDoes": "Adds CloudFront Custom Error Responses so when a user refreshes a React Router path like `/dashboard`, CloudFront serves `/index.html` with HTTP 200 instead of S3's 403 XML error.",
+      "whyItMatters": "In a React SPA, routes like `/settings` or `/profile` only exist in JavaScript—there is no `/settings` file in S3. Because the bucket is private, S3 returns `403 Forbidden` for missing keys, so mapping 403 and 404 to `/index.html` (HTTP 200) makes deep links and page refreshes work seamlessly.",
+      "consolePath": ["Amazon CloudFront", "Distributions", "<distribution-id>", "Error pages", "Create custom error response"],
+      "consoleInstructions": [
+        "Open your distribution `<distribution-id>` in **CloudFront** and click the **Error pages** tab.",
+        "Click **Create custom error response**:",
+        "Select HTTP error code **403: Forbidden**, choose **Customize error response: Yes**, Response page path `/index.html`, HTTP Response code **200: OK**, and click **Create**.",
+        "Repeat once more for HTTP error code **404: Not Found** → `/index.html` → **200: OK**."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/cloudfront/v4/home#/distributions",
+      "cliCommand": "# Fetch current distribution config & ETag, then add CustomErrorResponses in Console or update-distribution:\naws cloudfront get-distribution-config --id <distribution-id> --query \"ETag\" --output text\n# Tip: The CloudFront Console 'Error pages' tab is the fastest, safest way to add the 403 & 404 -> /index.html rules.",
+      "cliCommandPowerShell": "aws cloudfront get-distribution-config --id <distribution-id> --query \"ETag\" --output text",
+      "expectedResult": {
+        "console": "The Error pages tab lists two custom responses: 403 → `/index.html` (200) and 404 → `/index.html` (200).",
+        "cli": "Prints the current distribution ETag; after saving in Console, distribution status briefly shows 'Deploying' before returning to a timestamp."
+      },
+      "hint": "Why 403 AND 404? Because with a private S3 bucket (where CloudFront only has `s3:GetObject`, not `s3:ListBucket`), S3 intentionally returns 403 instead of 404 for nonexistent paths.",
+      "commonError": {
+        "message": "Refreshing /dashboard still shows AccessDenied XML",
+        "cause": "Only 404 was configured, not 403—or CloudFront is still finishing deployment (takes ~2 minutes).",
+        "fix": "Ensure BOTH 403 and 404 map to `/index.html` with HTTP 200 and wait until Last modified shows a timestamp."
+      },
+      "placeholdersUsed": ["<distribution-id>"]
+    },
+    {
+      "id": "verify-live-react-app",
+      "title": "Verify your live HTTPS React app & SPA deep-link routing",
+      "whatThisDoes": "Opens your CloudFront HTTPS URL in the browser and uses `curl -I` to confirm HTTP 200, TLS, cache headers, and deep-link routing.",
+      "whyItMatters": "Testing both `/` and a nested path like `/any-deep-route` proves that S3 OAC permissions, HTTPS redirection, and SPA fallback routing all work end to end.",
+      "consolePath": ["CloudFront", "Distributions", "<distribution-id>", "General", "Distribution domain name"],
+      "consoleInstructions": [
+        "Wait until your distribution's **Last modified** changes from 'Deploying' to a date/time.",
+        "Open `https://<cloudfront-domain>` in your browser and confirm your React app loads with a valid HTTPS padlock.",
+        "Navigate to `https://<cloudfront-domain>/dashboard/test` and refresh—confirm your React app still loads with HTTP 200 instead of an XML error."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/cloudfront/v4/home#/distributions",
+      "cliCommand": "curl -sI https://<cloudfront-domain>/ | grep -iE \"^(HTTP/|content-type:|cache-control:|x-cache:)\" && \\\ncurl -sI https://<cloudfront-domain>/any-spa-route | grep -iE \"^(HTTP/|content-type:)\"",
+      "cliCommandPowerShell": "(Invoke-WebRequest -Method Head -Uri https://<cloudfront-domain>/).Headers; `\n(Invoke-WebRequest -Method Head -Uri https://<cloudfront-domain>/any-spa-route).StatusCode",
+      "expectedResult": {
+        "console": "Your Vite + React app renders live over HTTPS, and deep links like `/dashboard/test` load cleanly on refresh.",
+        "cli": "Both `/` and `/any-spa-route` return `HTTP/2 200` with `content-type: text/html; charset=utf-8` and `cache-control: no-cache,no-store,must-revalidate`."
+      },
+      "hint": "Run the `curl -sI` command twice on a hashed asset inside `/assets/` and watch `x-cache` flip from `Miss from cloudfront` to `Hit from cloudfront`!",
+      "commonError": {
+        "message": "curl: (6) Could not resolve host: <cloudfront-domain>",
+        "cause": "DNS for a brand-new CloudFront distribution can take 2–3 minutes to propagate.",
+        "fix": "Wait 2 minutes and retry."
+      },
+      "placeholdersUsed": ["<cloudfront-domain>"]
+    },
+    {
+      "id": "deploy-v2-and-invalidate",
+      "title": "Ship a v2 update and invalidate CloudFront cache",
+      "whatThisDoes": "Makes a visible edit in your React app, rebuilds `dist/`, syncs the new files to S3, and runs a CloudFront invalidation for `/index.html` so edge locations serve v2 immediately.",
+      "whyItMatters": "This is the exact release loop you will automate in GitHub Actions or CI/CD: build → sync hashed assets → upload `index.html` → invalidate `/index.html` (which counts as just 1 path out of your 1,000 free monthly invalidation paths!).",
+      "consolePath": ["CloudFront", "Distributions", "<distribution-id>", "Invalidations", "Create invalidation"],
+      "consoleInstructions": [
+        "Edit `src/App.tsx` (for example, change the heading to `Deployed v2 on AWS!`) and run `npm run build`.",
+        "Re-upload `dist/` to S3 using the two sync/cp commands from Steps 3 & 4.",
+        "In **CloudFront → Distributions → `<distribution-id>` → Invalidations**, click **Create invalidation**.",
+        "Enter `/index.html` as the object path and click **Create invalidation**.",
+        "Wait ~20 seconds and refresh `https://<cloudfront-domain>` to see v2 live!"
+      ],
+      "consoleLink": "https://console.aws.amazon.com/cloudfront/v4/home#/distributions",
+      "cliCommand": "npm run build && \\\naws s3 sync dist/ s3://<prefix>react-app-<unique-suffix>/ --delete --exclude \"index.html\" --cache-control \"public,max-age=31536000,immutable\" --region <region> && \\\naws s3 cp dist/index.html s3://<prefix>react-app-<unique-suffix>/index.html --cache-control \"no-cache,no-store,must-revalidate\" --content-type \"text/html; charset=utf-8\" --region <region> && \\\naws cloudfront create-invalidation --distribution-id <distribution-id> --paths \"/index.html\"",
+      "cliCommandPowerShell": "npm run build; `\naws s3 sync dist/ s3://<prefix>react-app-<unique-suffix>/ --delete --exclude \"index.html\" --cache-control \"public,max-age=31536000,immutable\" --region <region>; `\naws s3 cp dist/index.html s3://<prefix>react-app-<unique-suffix>/index.html --cache-control \"no-cache,no-store,must-revalidate\" --content-type \"text/html; charset=utf-8\" --region <region>; `\naws cloudfront create-invalidation --distribution-id <distribution-id> --paths \"/index.html\"",
+      "expectedResult": {
+        "console": "Invalidation status reaches 'Completed' within ~30 seconds and refreshing your CloudFront URL shows your v2 React update.",
+        "cli": "JSON output containing `Invalidation.Id` and `Status: \"InProgress\"`."
+      },
+      "hint": "Invalidating only `/index.html` (instead of `/*`) is faster, keeps your hashed JS/CSS cache warm, and stays well inside the 1,000 free monthly invalidation paths.",
+      "commonError": {
+        "message": "Browser still shows v1 after invalidation completes",
+        "cause": "Local browser disk cache or service worker cached an older response.",
+        "fix": "Hard-refresh (`Cmd+Shift+R` / `Ctrl+Shift+R`) or test in an incognito window."
+      },
+      "placeholdersUsed": ["<prefix>", "<region>", "<unique-suffix>", "<distribution-id>"]
+    }
+  ],
+  "cleanup": [
+    {
+      "id": "disable-delete-cf-dist",
+      "resource": "CloudFront Distribution",
+      "description": "Disable `<distribution-id>` first (wait ~2-3 minutes until status is Deployed), then delete it.",
+      "cliCommand": "# Disable the distribution in the CloudFront Console first, wait for status 'Deployed', then delete:\naws cloudfront delete-distribution --id <distribution-id> --if-match <etag>",
+      "cliCommandPowerShell": "# Disable in CloudFront Console first, wait for Deployed, then:\naws cloudfront delete-distribution --id <distribution-id> --if-match <etag>",
+      "consolePath": ["CloudFront", "Distributions", "Select <distribution-id>", "Disable", "Delete"],
+      "consoleVerify": "Refresh CloudFront Distributions and confirm `<distribution-id>` is removed."
+    },
+    {
+      "id": "delete-cf-oac",
+      "resource": "CloudFront Origin Access Control (OAC)",
+      "description": "Delete `<prefix>react-oac-<unique-suffix>` after the distribution is deleted.",
+      "cliCommand": "OAC_ETAG=$(aws cloudfront get-origin-access-control --id <oac-id> --query \"ETag\" --output text) && \\\naws cloudfront delete-origin-access-control --id <oac-id> --if-match \"$OAC_ETAG\"",
+      "cliCommandPowerShell": "$OAC_ETAG = aws cloudfront get-origin-access-control --id <oac-id> --query \"ETag\" --output text; `\naws cloudfront delete-origin-access-control --id <oac-id> --if-match $OAC_ETAG",
+      "consolePath": ["CloudFront", "Security", "Origin access", "Select OAC", "Delete"],
+      "consoleVerify": "`<prefix>react-oac-<unique-suffix>` no longer appears under Origin access."
+    },
+    {
+      "id": "delete-react-s3-bucket",
+      "resource": "Private S3 Origin Bucket & local temp JSON files",
+      "description": "Empty and delete `<prefix>react-app-<unique-suffix>` and remove temporary `cf-config.json` / `bucket-policy.json`.",
+      "cliCommand": "aws s3 rb s3://<prefix>react-app-<unique-suffix> --force --region <region> && rm -f cf-config.json bucket-policy.json",
+      "cliCommandPowerShell": "aws s3 rb s3://<prefix>react-app-<unique-suffix> --force --region <region>; Remove-Item -Force -ErrorAction SilentlyContinue cf-config.json, bucket-policy.json",
+      "consolePath": ["Amazon S3", "Buckets", "Select <prefix>react-app-<unique-suffix>", "Empty", "Delete"],
+      "consoleVerify": "Refresh S3 Buckets and confirm `<prefix>react-app-<unique-suffix>` is gone."
+    }
+  ],
+  "interviewSummary": {
+    "oneLiner": "Build the React SPA into `dist/`, sync hashed assets to private S3 with 1-year immutable cache and `index.html` with `no-cache`, serve over HTTPS via CloudFront + OAC, map `403/404` → `/index.html` for React Router, and invalidate `/index.html` on each release.",
+    "flowSteps": [
+      "Build React SPA locally (`npm run build` → `dist/` with hashed JS/CSS)",
+      "Create private S3 bucket (Block Public Access ON, website hosting OFF)",
+      "Sync hashed assets with `max-age=31536000,immutable` (`--delete`)",
+      "Upload `index.html` separately with `no-cache,no-store,must-revalidate`",
+      "Create CloudFront OAC + HTTPS distribution (Default root object = `index.html`)",
+      "Attach S3 bucket policy scoped to `AWS:SourceArn` of the CloudFront distribution",
+      "Add CloudFront Custom Error Responses: `403` & `404` → `/index.html` (HTTP 200)",
+      "On every new deploy: rebuild → S3 sync → invalidate ONLY `/index.html`"
+    ],
+    "keyTalkingPoints": [
+      "Two-tier caching (1-year immutable for hashed bundles, `no-cache` for `index.html`) gives instant loads AND instant updates.",
+      "Mapping BOTH `403` and `404` to `/index.html` (200) is required because private S3 returns 403 for unknown React Router paths.",
+      "Invalidating `/index.html` instead of `/*` keeps hashed asset cache warm and stays inside the 1,000 free monthly paths."
+    ]
+  },
+  "lastVerified": "2026-12-05"
+}

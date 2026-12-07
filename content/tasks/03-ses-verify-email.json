@@ -1,0 +1,145 @@
+{
+  "id": "ses-verify-email",
+  "order": 3,
+  "title": "Verify an email identity in SES",
+  "category": "Messaging",
+  "goal": "Verify your own email address in Amazon SES sandbox mode, send a test email, and remove the identity afterward.",
+  "whatYouWillBuild": "You will register an email identity in Amazon Simple Email Service (SES), confirm ownership via the AWS verification link, send a test email to yourself inside the SES sandbox, and delete the identity when finished.",
+  "difficulty": "Beginner",
+  "estimatedMinutes": 15,
+  "costLabel": "Free tier eligible",
+  "services": ["Amazon SES"],
+  "prerequisites": [
+    {
+      "id": "email-inbox",
+      "label": "Access to a personal email inbox you can receive a verification link in"
+    },
+    {
+      "id": "aws-cli-ses",
+      "label": "AWS CLI v2 configured with SES permissions",
+      "linkUrl": "https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html",
+      "linkText": "Install AWS CLI"
+    }
+  ],
+  "inputs": [
+    {
+      "placeholder": "<region>",
+      "description": "AWS region for SES (identities are regional).",
+      "sampleValue": "ap-south-1",
+      "settingKey": "region"
+    },
+    {
+      "placeholder": "<your-email>",
+      "description": "An email address you own and can open right now.",
+      "sampleValue": "you@example.com"
+    }
+  ],
+  "steps": [
+    {
+      "id": "create-email-identity",
+      "title": "Create an email identity in SES",
+      "whatThisDoes": "Registers your email address with Amazon SES and triggers an automated verification email from AWS.",
+      "whyItMatters": "SES requires proving you own the sender address so nobody can spoof your email. In SES sandbox mode, both sender and recipient must be verified.",
+      "consolePath": ["Amazon SES", "Configuration", "Identities", "Create identity"],
+      "consoleInstructions": [
+        "Open the **Amazon SES** console and confirm your chosen region in the top-right.",
+        "In the left menu, go to **Identities** and click **Create identity**.",
+        "Select **Email address**, type `<your-email>`, and click **Create identity**."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/ses/home",
+      "cliCommand": "aws sesv2 create-email-identity \\\n  --email-identity <your-email> \\\n  --region <region>",
+      "cliCommandPowerShell": "aws sesv2 create-email-identity `\n  --email-identity <your-email> `\n  --region <region>",
+      "expectedResult": {
+        "console": "The identity appears with status 'Verification pending' and AWS sends an email to your inbox.",
+        "cli": "JSON response showing `\"IdentityType\": \"EMAIL_ADDRESS\"` and `\"VerifiedForSendingStatus\": false`."
+      },
+      "hint": "Check your spam/junk folder if the AWS verification email doesn't arrive within 2 minutes.",
+      "commonError": {
+        "message": "AlreadyExistsException: Identity <your-email> already exists.",
+        "cause": "This email was already registered in SES in this region.",
+        "fix": "Skip straight to checking its verification status in step 2."
+      },
+      "placeholdersUsed": ["<your-email>", "<region>"]
+    },
+    {
+      "id": "confirm-verification",
+      "title": "Click the verification link and check status",
+      "whatThisDoes": "Completes email ownership verification and confirms SES marks the identity as verified.",
+      "whyItMatters": "Unverified identities cannot send or receive test emails in SES sandbox mode.",
+      "consolePath": ["Email Inbox", "AWS Verification Link", "SES Identities"],
+      "consoleInstructions": [
+        "Open the email from Amazon Web Services with subject 'Amazon Web Services – Email Address Verification Request'.",
+        "Click the verification link inside the email.",
+        "Return to the **SES Identities** page and click refresh."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/ses/home",
+      "cliCommand": "aws sesv2 get-email-identity \\\n  --email-identity <your-email> \\\n  --region <region> \\\n  --query \"VerifiedForSendingStatus\"",
+      "cliCommandPowerShell": "aws sesv2 get-email-identity `\n  --email-identity <your-email> `\n  --region <region> `\n  --query \"VerifiedForSendingStatus\"",
+      "expectedResult": {
+        "console": "Identity status changes from 'Verification pending' to green 'Verified'.",
+        "cli": "Terminal prints `true`."
+      },
+      "hint": "Make sure the region in the CLI command matches the region where you created the identity.",
+      "commonError": {
+        "message": "Command still returns `false`",
+        "cause": "The verification link in your inbox hasn't been clicked yet, or you checked a different region.",
+        "fix": "Click the link in your email inbox and wait 10 seconds before re-running."
+      },
+      "placeholdersUsed": ["<your-email>", "<region>"]
+    },
+    {
+      "id": "send-test-email",
+      "title": "Send a test email to yourself",
+      "whatThisDoes": "Uses SES to send a plain-text test email from `<your-email>` to `<your-email>`.",
+      "whyItMatters": "Sending to yourself works inside SES sandbox mode without needing production access approval, confirming your end-to-end delivery path.",
+      "consolePath": ["Amazon SES", "Identities", "<your-email>", "Send test email"],
+      "consoleInstructions": [
+        "Click `<your-email>` in the Identities list.",
+        "Click **Send test email** in the top-right.",
+        "Choose **Formatted**, select **Custom** scenario, enter `<your-email>` as the recipient, add a subject and body, and click **Send test email**."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/ses/home",
+      "cliCommand": "aws sesv2 send-email \\\n  --from-email-address <your-email> \\\n  --destination '{\"ToAddresses\":[\"<your-email>\"]}' \\\n  --content '{\"Simple\":{\"Subject\":{\"Data\":\"AWS Task Guide SES Test\"},\"Body\":{\"Text\":{\"Data\":\"Your SES identity works!\"}}}}' \\\n  --region <region>",
+      "cliCommandPowerShell": "aws sesv2 send-email `\n  --from-email-address <your-email> `\n  --destination '{\"ToAddresses\":[\"<your-email>\"]}' `\n  --content '{\"Simple\":{\"Subject\":{\"Data\":\"AWS Task Guide SES Test\"},\"Body\":{\"Text\":{\"Data\":\"Your SES identity works!\"}}}}' `\n  --region <region>",
+      "expectedResult": {
+        "console": "Green confirmation banner appears and the test email arrives in your inbox within seconds.",
+        "cli": "JSON output containing a unique `MessageId`."
+      },
+      "hint": "In sandbox mode, both the From and To email addresses must be verified in the same region.",
+      "commonError": {
+        "message": "MessageRejected: Email address is not verified.",
+        "cause": "Either the sender or recipient address is not verified in `<region>`.",
+        "fix": "Confirm step 2 returned `true` and that you used the exact same email and region."
+      },
+      "costNote": "Free tier eligible (up to 3,000 message charges/month for the first 12 months), but check current limits. Sending 1 test email costs fractions of a cent even outside free tier.",
+      "placeholdersUsed": ["<your-email>", "<region>"]
+    }
+  ],
+  "cleanup": [
+    {
+      "id": "delete-ses-identity",
+      "resource": "SES Email Identity",
+      "description": "Remove the verified email identity from Amazon SES.",
+      "cliCommand": "aws sesv2 delete-email-identity --email-identity <your-email> --region <region>",
+      "cliCommandPowerShell": "aws sesv2 delete-email-identity --email-identity <your-email> --region <region>",
+      "consolePath": ["Amazon SES", "Identities", "Select <your-email>", "Delete"],
+      "consoleVerify": "Refresh the Identities page and confirm `<your-email>` is removed."
+    }
+  ],
+  "interviewSummary": {
+    "oneLiner": "Register an email or domain identity in regional Amazon SES, prove ownership via verification link/DNS, test sending inside SES sandbox mode, and request production access only when ready.",
+    "flowSteps": [
+      "Create email identity in target SES region (`sesv2 create-email-identity`)",
+      "Click AWS ownership verification link in inbox",
+      "Confirm `VerifiedForSendingStatus: true`",
+      "Send test email to a verified address (sandbox mode rule)",
+      "Cleanup: delete unused SES identity"
+    ],
+    "keyTalkingPoints": [
+      "New AWS accounts start in SES Sandbox mode—both sender AND recipient must be verified.",
+      "SES identities are regional; verifying in `ap-south-1` does not verify `us-east-1`.",
+      "In production, you verify a domain with DKIM/SPF DNS records and request sandbox exit."
+    ]
+  },
+  "lastVerified": "2026-12-05"
+}

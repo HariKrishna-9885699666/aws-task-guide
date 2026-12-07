@@ -1,0 +1,94 @@
+@import "tailwindcss";
+
+@theme {
+  --color-slate-50: var(--color-zinc-50);
+  --color-slate-100: var(--color-zinc-100);
+  --color-slate-200: var(--color-zinc-200);
+  --color-slate-300: var(--color-zinc-300);
+  --color-slate-400: var(--color-zinc-400);
+  --color-slate-500: var(--color-zinc-500);
+  --color-slate-600: var(--color-zinc-600);
+  --color-slate-700: var(--color-zinc-700);
+  --color-slate-800: var(--color-zinc-800);
+  --color-slate-900: var(--color-zinc-900);
+  --color-slate-950: var(--color-zinc-950);
+}
+
+:root {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  -webkit-font-smoothing: antialiased;
+}
+
+code,
+pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+@layer components {
+  .panel {
+    @apply rounded-md border border-slate-800 bg-slate-900;
+  }
+  .section {
+    @apply border-t border-slate-800 py-5;
+  }
+  .button-primary {
+    @apply inline-flex min-h-11 items-center justify-center rounded-md bg-slate-100 px-4 py-2 text-sm font-medium text-slate-950 transition-colors hover:bg-slate-300 sm:min-h-9;
+  }
+  .button-secondary {
+    @apply inline-flex min-h-11 items-center justify-center rounded-md border border-slate-700 bg-transparent px-3 py-2 text-sm font-medium text-slate-200 transition-colors hover:border-slate-500 hover:bg-slate-900 sm:min-h-9;
+  }
+  .field {
+    @apply block min-h-11 w-full min-w-0 rounded-md border border-slate-500 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-400 sm:min-h-10;
+  }
+  .segmented-control {
+    @apply inline-flex max-w-full flex-wrap gap-0.5 rounded-md border border-slate-700 bg-slate-900 p-0.5;
+  }
+  .segmented-option {
+    @apply min-h-10 rounded px-3 py-1.5 text-sm text-slate-400 transition-colors hover:text-slate-100 aria-pressed:bg-slate-700 aria-pressed:text-white sm:min-h-8;
+  }
+  .page-title {
+    @apply text-2xl font-semibold tracking-tight sm:text-3xl;
+  }
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-sky-300);
+  outline-offset: 3px;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+progress {
+  appearance: none;
+  background: var(--color-slate-800);
+}
+progress::-webkit-progress-bar {
+  background: var(--color-slate-800);
+  border-radius: inherit;
+}
+progress::-webkit-progress-value {
+  background: var(--color-sky-500);
+  border-radius: inherit;
+}
+progress::-moz-progress-bar {
+  background: var(--color-sky-500);
+  border-radius: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

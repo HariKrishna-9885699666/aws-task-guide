@@ -1,0 +1,154 @@
+{
+  "id": "sqs-queue-messages",
+  "order": 4,
+  "title": "Create an SQS queue, send and receive a message",
+  "category": "Messaging",
+  "goal": "Create a Standard SQS queue, send a JSON message, poll and delete it, then clean up the queue.",
+  "whatYouWillBuild": "You will provision an Amazon SQS Standard queue, push a message onto it, receive the message along with its receipt handle, acknowledge processing by deleting the message, and delete the queue when done.",
+  "difficulty": "Beginner",
+  "estimatedMinutes": 15,
+  "costLabel": "Free tier eligible",
+  "services": ["Amazon SQS"],
+  "prerequisites": [
+    {
+      "id": "aws-account-sqs",
+      "label": "AWS account access with SQS permissions"
+    },
+    {
+      "id": "aws-cli-sqs",
+      "label": "AWS CLI v2 installed and configured",
+      "linkUrl": "https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html",
+      "linkText": "Install AWS CLI"
+    }
+  ],
+  "inputs": [
+    {
+      "placeholder": "<prefix>",
+      "description": "Naming prefix from Settings.",
+      "sampleValue": "awsguide-",
+      "settingKey": "prefix"
+    },
+    {
+      "placeholder": "<region>",
+      "description": "AWS region where the queue is created.",
+      "sampleValue": "ap-south-1",
+      "settingKey": "region"
+    },
+    {
+      "placeholder": "<account-id>",
+      "description": "Your 12-digit AWS account ID used in the queue URL.",
+      "sampleValue": "123456789012",
+      "settingKey": "accountId"
+    }
+  ],
+  "steps": [
+    {
+      "id": "create-queue",
+      "title": "Create a Standard SQS queue",
+      "whatThisDoes": "Creates a managed Standard queue named `<prefix>demo-queue` that can buffer messages reliably.",
+      "whyItMatters": "SQS decouples producers from consumers—if a downstream worker crashes or slows down, messages wait safely in the queue instead of being lost.",
+      "consolePath": ["Amazon SQS", "Queues", "Create queue"],
+      "consoleInstructions": [
+        "Open the **Amazon SQS** console and verify your region in the top-right.",
+        "Click **Create queue**.",
+        "Keep Type set to **Standard**.",
+        "Enter `<prefix>demo-queue` as the Name.",
+        "Keep default configuration and click **Create queue** at the bottom."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/sqs/v3/home",
+      "cliCommand": "aws sqs create-queue \\\n  --queue-name <prefix>demo-queue \\\n  --region <region>",
+      "cliCommandPowerShell": "aws sqs create-queue `\n  --queue-name <prefix>demo-queue `\n  --region <region>",
+      "expectedResult": {
+        "console": "Green banner confirms queue creation and displays the Queue URL.",
+        "cli": "JSON output containing `\"QueueUrl\": \"https://sqs.<region>.amazonaws.com/<account-id>/<prefix>demo-queue\"`."
+      },
+      "hint": "Copy the exact `QueueUrl` from the output—every subsequent SQS CLI command uses it.",
+      "commonError": {
+        "message": "QueueDeletedRecently: You must wait 60 seconds after deleting a queue before creating another with the same name.",
+        "cause": "SQS enforces a 60-second cooldown when recreating a queue with an identical name.",
+        "fix": "Wait 60 seconds and retry, or append `-2` to the queue name."
+      },
+      "placeholdersUsed": ["<prefix>", "<region>", "<account-id>"]
+    },
+    {
+      "id": "send-message",
+      "title": "Send a message to the queue",
+      "whatThisDoes": "Enqueues a message payload onto `<prefix>demo-queue` so a consumer can pick it up.",
+      "whyItMatters": "Sending a message is asynchronous: the producer gets an immediate confirmation (`MessageId`) without waiting for a consumer to finish processing.",
+      "consolePath": ["Amazon SQS", "Queues", "<prefix>demo-queue", "Send and receive messages"],
+      "consoleInstructions": [
+        "Open `<prefix>demo-queue` and click **Send and receive messages**.",
+        "In **Message body**, type `{\"event\":\"order_created\",\"id\":101}`.",
+        "Click **Send message**."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/sqs/v3/home",
+      "cliCommand": "aws sqs send-message \\\n  --queue-url https://sqs.<region>.amazonaws.com/<account-id>/<prefix>demo-queue \\\n  --message-body '{\"event\":\"order_created\",\"id\":101}' \\\n  --region <region>",
+      "cliCommandPowerShell": "aws sqs send-message `\n  --queue-url https://sqs.<region>.amazonaws.com/<account-id>/<prefix>demo-queue `\n  --message-body '{\"event\":\"order_created\",\"id\":101}' `\n  --region <region>",
+      "expectedResult": {
+        "console": "Green banner says 'Your message has been sent and is ready to be received' with a Message ID.",
+        "cli": "JSON output with `MD5OfMessageBody` and `MessageId`."
+      },
+      "hint": "Make sure `<account-id>` is filled in Settings so the Queue URL is valid.",
+      "commonError": {
+        "message": "AWS.SimpleQueueService.NonExistentQueue",
+        "cause": "The queue URL has the wrong region, account ID, or queue name.",
+        "fix": "Run `aws sqs get-queue-url --queue-name <prefix>demo-queue --region <region>` to fetch the exact URL."
+      },
+      "costNote": "Free tier eligible (1 million SQS requests/month permanently free), but check current limits.",
+      "placeholdersUsed": ["<prefix>", "<region>", "<account-id>"]
+    },
+    {
+      "id": "receive-message",
+      "title": "Poll and receive the message",
+      "whatThisDoes": "Fetches the waiting message from `<prefix>demo-queue` using long polling (`--wait-time-seconds 5`).",
+      "whyItMatters": "Receiving a message in SQS does NOT delete it—it temporarily hides it (visibility timeout) so if your consumer crashes, another consumer can retry it.",
+      "consolePath": ["Amazon SQS", "Queues", "<prefix>demo-queue", "Send and receive messages", "Poll for messages"],
+      "consoleInstructions": [
+        "Scroll down to **Receive messages** and click **Poll for messages**.",
+        "Click the message row that appears to inspect its **Body** and **ID**.",
+        "Select the message checkbox and click **Delete** to acknowledge processing."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/sqs/v3/home",
+      "cliCommand": "aws sqs receive-message \\\n  --queue-url https://sqs.<region>.amazonaws.com/<account-id>/<prefix>demo-queue \\\n  --wait-time-seconds 5 \\\n  --region <region>",
+      "cliCommandPowerShell": "aws sqs receive-message `\n  --queue-url https://sqs.<region>.amazonaws.com/<account-id>/<prefix>demo-queue `\n  --wait-time-seconds 5 `\n  --region <region>",
+      "expectedResult": {
+        "console": "The message appears with body `{\"event\":\"order_created\",\"id\":101}`.",
+        "cli": "JSON with a `Messages` array containing `Body`, `MessageId`, and `ReceiptHandle`."
+      },
+      "hint": "Long polling (`--wait-time-seconds 5`) reduces empty responses and lowers request costs compared to short polling.",
+      "commonError": {
+        "message": "Empty output (no Messages returned)",
+        "cause": "The message was already received within the last 30 seconds and is currently inside its visibility timeout.",
+        "fix": "Wait 30 seconds for the visibility timeout to expire, or send a new message and poll again."
+      },
+      "placeholdersUsed": ["<prefix>", "<region>", "<account-id>"]
+    }
+  ],
+  "cleanup": [
+    {
+      "id": "delete-sqs-queue",
+      "resource": "SQS Queue",
+      "description": "Delete `<prefix>demo-queue` and any remaining messages inside it.",
+      "cliCommand": "aws sqs delete-queue --queue-url https://sqs.<region>.amazonaws.com/<account-id>/<prefix>demo-queue --region <region>",
+      "cliCommandPowerShell": "aws sqs delete-queue --queue-url https://sqs.<region>.amazonaws.com/<account-id>/<prefix>demo-queue --region <region>",
+      "consolePath": ["Amazon SQS", "Queues", "Select <prefix>demo-queue", "Delete"],
+      "consoleVerify": "Refresh the SQS Queues list and confirm `<prefix>demo-queue` is gone."
+    }
+  ],
+  "interviewSummary": {
+    "oneLiner": "Provision an Amazon SQS queue to decouple producers and consumers, enqueue messages asynchronously, long-poll to receive them, and explicitly delete processed messages using their ReceiptHandle.",
+    "flowSteps": [
+      "Create Standard (or FIFO) SQS queue and copy its QueueUrl",
+      "Producer sends JSON message (`sqs send-message`)",
+      "Consumer long-polls with `--wait-time-seconds` (`sqs receive-message`)",
+      "Consumer processes work and deletes message using `ReceiptHandle`",
+      "Cleanup: delete queue (`sqs delete-queue`)"
+    ],
+    "keyTalkingPoints": [
+      "Receiving a message does NOT delete it—visibility timeout hides it temporarily so failed consumers can retry.",
+      "Long polling cuts empty responses and lowers request cost compared to short polling.",
+      "Standard queues give at-least-once delivery & high throughput; FIFO guarantees strict order and exactly-once."
+    ]
+  },
+  "lastVerified": "2026-12-05"
+}

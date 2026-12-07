@@ -1,0 +1,190 @@
+{
+  "id": "iam-least-privilege-user",
+  "order": 2,
+  "title": "Create an IAM user with least-privilege access",
+  "category": "Security",
+  "goal": "Create a dedicated IAM user scoped strictly to read-only S3 access instead of using the AWS root account.",
+  "whatYouWillBuild": "You will create a custom least-privilege IAM policy allowing only S3 list/read actions, attach it to a new IAM user, verify the user's identity and restricted permissions, and cleanly detach and remove the test user afterward.",
+  "difficulty": "Beginner",
+  "estimatedMinutes": 20,
+  "costLabel": "Free",
+  "services": ["AWS IAM"],
+  "prerequisites": [
+    {
+      "id": "iam-admin-access",
+      "label": "Signed in with permissions to manage IAM users and policies"
+    },
+    {
+      "id": "aws-cli-configured",
+      "label": "AWS CLI v2 installed and configured",
+      "linkUrl": "https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html",
+      "linkText": "Install AWS CLI"
+    }
+  ],
+  "inputs": [
+    {
+      "placeholder": "<prefix>",
+      "description": "Resource naming prefix from Settings.",
+      "sampleValue": "awsguide-",
+      "settingKey": "prefix"
+    },
+    {
+      "placeholder": "<account-id>",
+      "description": "Your 12-digit AWS Account ID (optional in Settings; never validated against AWS).",
+      "sampleValue": "123456789012",
+      "settingKey": "accountId"
+    }
+  ],
+  "steps": [
+    {
+      "id": "create-policy",
+      "title": "Create a least-privilege IAM policy",
+      "whatThisDoes": "Defines a reusable JSON policy that grants read-only access to list S3 buckets and nothing else.",
+      "whyItMatters": "Least privilege limits the blast radius if credentials ever leak. Starting with narrow permissions is the single most important AWS security habit.",
+      "consolePath": ["IAM", "Policies", "Create policy", "JSON"],
+      "consoleInstructions": [
+        "Open the **IAM** console (note: IAM is a global service, so the top-right region shows Global).",
+        "In the left sidebar, click **Policies**, then **Create policy**.",
+        "Switch to the **JSON** tab and allow `s3:ListAllMyBuckets` and `s3:GetBucketLocation` on resource `*`.",
+        "Click **Next**, name the policy `<prefix>s3-readonly-policy`, and click **Create policy**."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/iam/home#/policies",
+      "cliCommand": "aws iam create-policy \\\n  --policy-name <prefix>s3-readonly-policy \\\n  --policy-document '{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:ListAllMyBuckets\",\"s3:GetBucketLocation\"],\"Resource\":\"*\"}]}'",
+      "cliCommandPowerShell": "aws iam create-policy `\n  --policy-name <prefix>s3-readonly-policy `\n  --policy-document '{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:ListAllMyBuckets\",\"s3:GetBucketLocation\"],\"Resource\":\"*\"}]}'",
+      "expectedResult": {
+        "console": "Green banner confirms `<prefix>s3-readonly-policy` was created and appears under Customer managed policies.",
+        "cli": "JSON response containing the new policy's `Arn`: `arn:aws:iam::<account-id>:policy/<prefix>s3-readonly-policy`."
+      },
+      "hint": "IAM is global—you do not need to pass a `--region` flag to IAM CLI commands.",
+      "commonError": {
+        "message": "EntityAlreadyExists: A policy called <prefix>s3-readonly-policy already exists.",
+        "cause": "You previously created a policy with the same name.",
+        "fix": "Either delete the old policy first or change your prefix in Settings."
+      },
+      "placeholdersUsed": ["<prefix>", "<account-id>"]
+    },
+    {
+      "id": "create-iam-user",
+      "title": "Create the IAM user",
+      "whatThisDoes": "Creates a new IAM identity named `<prefix>learner-user` with zero permissions initially.",
+      "whyItMatters": "Using dedicated IAM users instead of the root account protects billing settings, account closure, and root-only controls.",
+      "consolePath": ["IAM", "Users", "Create user"],
+      "consoleInstructions": [
+        "In the IAM left sidebar, click **Users**, then **Create user**.",
+        "Enter `<prefix>learner-user` as the User name.",
+        "Leave Console access unchecked for this CLI-focused test (or enable it only if you plan to sign in via Console).",
+        "Click **Next**, choose **Attach policies directly**, select `<prefix>s3-readonly-policy`, and click **Create user**."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/iam/home#/users",
+      "cliCommand": "aws iam create-user --user-name <prefix>learner-user",
+      "cliCommandPowerShell": "aws iam create-user --user-name <prefix>learner-user",
+      "expectedResult": {
+        "console": "`<prefix>learner-user` appears in the Users table.",
+        "cli": "JSON output with the user's `UserName`, `UserId`, and `Arn`."
+      },
+      "hint": "New IAM users start with implicit deny on everything until you explicitly attach a policy.",
+      "commonError": {
+        "message": "AccessDenied: User is not authorized to perform: iam:CreateUser",
+        "cause": "Your currently configured AWS CLI profile does not have IAM admin privileges.",
+        "fix": "Verify your active identity with `aws sts get-caller-identity` and use an admin profile."
+      },
+      "placeholdersUsed": ["<prefix>"]
+    },
+    {
+      "id": "attach-policy",
+      "title": "Attach the policy to the IAM user",
+      "whatThisDoes": "Binds `<prefix>s3-readonly-policy` to `<prefix>learner-user` so the user gains only the allowed S3 read actions.",
+      "whyItMatters": "Keeping policies separate from users lets you audit and update permissions centrally without rewriting rules for every user.",
+      "consolePath": ["IAM", "Users", "<prefix>learner-user", "Permissions", "Add permissions"],
+      "consoleInstructions": [
+        "Open `<prefix>learner-user` from the Users list.",
+        "Under the **Permissions** tab, verify `<prefix>s3-readonly-policy` is listed (if not, click **Add permissions → Attach policies directly** and attach it).",
+        "Expand the policy arrow to inspect the exact allowed actions."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/iam/home#/users",
+      "cliCommand": "aws iam attach-user-policy \\\n  --user-name <prefix>learner-user \\\n  --policy-arn arn:aws:iam::<account-id>:policy/<prefix>s3-readonly-policy",
+      "cliCommandPowerShell": "aws iam attach-user-policy `\n  --user-name <prefix>learner-user `\n  --policy-arn arn:aws:iam::<account-id>:policy/<prefix>s3-readonly-policy",
+      "expectedResult": {
+        "console": "`<prefix>s3-readonly-policy` appears under Permissions policies with Type 'Customer managed'.",
+        "cli": "Command exits with status 0 and no output (empty success response)."
+      },
+      "hint": "Set your 12-digit Account ID in Settings so `<account-id>` fills into the policy ARN automatically.",
+      "commonError": {
+        "message": "NoSuchEntity: Policy arn:aws:iam::<account-id>:policy/... does not exist.",
+        "cause": "The Account ID placeholder was not replaced or the policy name has a typo.",
+        "fix": "Run `aws sts get-caller-identity --query Account --output text` to see your Account ID and save it in Settings."
+      },
+      "placeholdersUsed": ["<prefix>", "<account-id>"]
+    },
+    {
+      "id": "verify-attached-policies",
+      "title": "Verify attached policies on the user",
+      "whatThisDoes": "Lists all managed policies currently attached to `<prefix>learner-user` to confirm least-privilege scope.",
+      "whyItMatters": "Auditing attached policies ensures no overly broad policies like AdministratorAccess were attached by mistake.",
+      "consolePath": ["IAM", "Users", "<prefix>learner-user", "Permissions"],
+      "consoleInstructions": [
+        "On `<prefix>learner-user`'s detail page, open the **Permissions** tab.",
+        "Confirm that ONLY `<prefix>s3-readonly-policy` is attached."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/iam/home#/users",
+      "cliCommand": "aws iam list-attached-user-policies --user-name <prefix>learner-user",
+      "cliCommandPowerShell": "aws iam list-attached-user-policies --user-name <prefix>learner-user",
+      "expectedResult": {
+        "console": "Exactly one policy (`<prefix>s3-readonly-policy`) is shown under Permissions policies.",
+        "cli": "JSON containing an `AttachedPolicies` array with one entry matching `<prefix>s3-readonly-policy`."
+      },
+      "hint": "If you ever want to test permissions without creating access keys, use the AWS IAM Policy Simulator in the console.",
+      "commonError": {
+        "message": "NoSuchEntity: The user with name <prefix>learner-user cannot be found.",
+        "cause": "The user name differs from the one created in step 2.",
+        "fix": "List users with `aws iam list-users` to verify the exact name."
+      },
+      "placeholdersUsed": ["<prefix>"]
+    }
+  ],
+  "cleanup": [
+    {
+      "id": "detach-user-policy",
+      "resource": "Policy attachment on IAM user",
+      "description": "Detach `<prefix>s3-readonly-policy` from `<prefix>learner-user` (AWS requires detaching before deleting).",
+      "cliCommand": "aws iam detach-user-policy --user-name <prefix>learner-user --policy-arn arn:aws:iam::<account-id>:policy/<prefix>s3-readonly-policy",
+      "cliCommandPowerShell": "aws iam detach-user-policy --user-name <prefix>learner-user --policy-arn arn:aws:iam::<account-id>:policy/<prefix>s3-readonly-policy",
+      "consolePath": ["IAM", "Users", "<prefix>learner-user", "Permissions", "Remove"],
+      "consoleVerify": "The Permissions tab shows 0 attached policies."
+    },
+    {
+      "id": "delete-iam-user",
+      "resource": "IAM User",
+      "description": "Delete `<prefix>learner-user`.",
+      "cliCommand": "aws iam delete-user --user-name <prefix>learner-user",
+      "cliCommandPowerShell": "aws iam delete-user --user-name <prefix>learner-user",
+      "consolePath": ["IAM", "Users", "Select user", "Delete"],
+      "consoleVerify": "`<prefix>learner-user` no longer appears in IAM Users."
+    },
+    {
+      "id": "delete-iam-policy",
+      "resource": "Customer Managed IAM Policy",
+      "description": "Delete `<prefix>s3-readonly-policy`.",
+      "cliCommand": "aws iam delete-policy --policy-arn arn:aws:iam::<account-id>:policy/<prefix>s3-readonly-policy",
+      "cliCommandPowerShell": "aws iam delete-policy --policy-arn arn:aws:iam::<account-id>:policy/<prefix>s3-readonly-policy",
+      "consolePath": ["IAM", "Policies", "Select policy", "Actions", "Delete"],
+      "consoleVerify": "Search for `<prefix>s3-readonly-policy` in IAM Policies and confirm no results."
+    }
+  ],
+  "interviewSummary": {
+    "oneLiner": "Never use the AWS root account for daily work—define a narrow customer-managed JSON policy, create an IAM user, attach the policy, and verify exact attached permissions.",
+    "flowSteps": [
+      "Author a least-privilege JSON IAM policy (specific actions only)",
+      "Create IAM user (starts with implicit deny on everything)",
+      "Attach policy to the user (or better: via an IAM Group)",
+      "Verify with `list-attached-user-policies` or Policy Simulator",
+      "Cleanup: detach policy first, then delete user and policy"
+    ],
+    "keyTalkingPoints": [
+      "IAM is a global service (no `--region` needed) and uses implicit deny by default.",
+      "Always separate policies from users and follow least privilege to minimize blast radius.",
+      "AWS blocks deleting a user or policy while attachments still exist—always detach first."
+    ]
+  },
+  "lastVerified": "2026-12-05"
+}

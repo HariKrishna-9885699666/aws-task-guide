@@ -1,0 +1,324 @@
+{
+  "id": "deploy-nodejs-backend-aws",
+  "order": 9,
+  "title": "Deploy a Node.js Backend API to AWS (Docker + ECR + App Runner)",
+  "category": "Compute",
+  "goal": "Containerize a Node.js REST API with Docker, push it to Amazon ECR, deploy it to AWS App Runner with automatic HTTPS and health checks, ship a v2 update, and clean up.",
+  "whatYouWillBuild": "You will build a lightweight Node.js 22 HTTP API with a `/health` endpoint and `/api/items` JSON route, package it into a secure non-root Docker image, push it to a private Amazon ECR repository, deploy it on AWS App Runner with automatic HTTPS and CloudWatch logging, roll out a zero-downtime v2 release, and tear down every resource afterward.",
+  "difficulty": "Intermediate",
+  "estimatedMinutes": 40,
+  "costLabel": "May cost money",
+  "costNote": "As of 2026-12-05: AWS App Runner is NOT in the permanent free tier—it charges ~$0.007/GB-hour for memory while provisioned (~$0.01/hour for a tiny 0.25 vCPU / 0.5 GB instance, or pennies for a 1-hour practice session). ECR includes 500 MB/month free for 12 months. Always delete the App Runner service in cleanup so hourly charges stop immediately.",
+  "services": ["Amazon ECR", "AWS App Runner", "AWS IAM", "Amazon CloudWatch Logs"],
+  "prerequisites": [
+    {
+      "id": "docker-installed",
+      "label": "Docker Desktop (or Docker Engine) installed and running (`docker info`)"
+    },
+    {
+      "id": "aws-cli-node-be",
+      "label": "AWS CLI v2 installed and configured (`aws configure`)",
+      "linkUrl": "https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html",
+      "linkText": "Install AWS CLI"
+    },
+    {
+      "id": "account-id-node-be",
+      "label": "Your 12-digit AWS Account ID saved in Settings (used in ECR registry URI and IAM role ARN)"
+    }
+  ],
+  "inputs": [
+    {
+      "placeholder": "<prefix>",
+      "description": "Resource naming prefix from Settings.",
+      "sampleValue": "awsguide-",
+      "settingKey": "prefix"
+    },
+    {
+      "placeholder": "<region>",
+      "description": "AWS region for ECR and App Runner (e.g. ap-south-1).",
+      "sampleValue": "ap-south-1",
+      "settingKey": "region"
+    },
+    {
+      "placeholder": "<account-id>",
+      "description": "Your 12-digit AWS Account ID.",
+      "sampleValue": "123456789012",
+      "settingKey": "accountId"
+    },
+    {
+      "placeholder": "<service-arn>",
+      "description": "App Runner Service ARN returned in Step 6.",
+      "sampleValue": "arn:aws:apprunner:ap-south-1:123456789012:service/awsguide-node-api/abc123"
+    },
+    {
+      "placeholder": "<apprunner-url>",
+      "description": "HTTPS ServiceUrl returned in Step 6 (e.g. xyz123.ap-south-1.awsapprunner.com).",
+      "sampleValue": "xyz123.ap-south-1.awsapprunner.com"
+    }
+  ],
+  "steps": [
+    {
+      "id": "create-nodejs-app-and-dockerfile",
+      "title": "Create a Node.js API with /health endpoint and Dockerfile",
+      "whatThisDoes": "Creates a zero-dependency Node.js 22 HTTP server listening on port `8080` with `/health` and `/api/items`, plus a minimal non-root `Dockerfile`.",
+      "whyItMatters": "Every cloud container platform (App Runner, ECS, Kubernetes) relies on a fast `/health` endpoint to verify your container started cleanly before routing traffic, and running as a non-root user (`USER node`) reduces container security risk.",
+      "consolePath": ["Local terminal", "Create aws-node-api/", "server.mjs & Dockerfile"],
+      "consoleInstructions": [
+        "Create a folder named `aws-node-api` on your computer.",
+        "Create `server.mjs` listening on `process.env.PORT || 8080` with `GET /health` and `GET /api/items`.",
+        "Create a `Dockerfile` using `node:22-alpine`, exposing port `8080`, and running as `USER node`."
+      ],
+      "consoleLink": "https://docs.aws.amazon.com/apprunner/latest/dg/welcome.html",
+      "cliCommand": "mkdir -p aws-node-api && cd aws-node-api\ncat <<'EOF' > server.mjs\nimport http from \"node:http\";\n\nconst port = Number(process.env.PORT) || 8080;\nconst version = process.env.APP_VERSION || \"v1\";\n\nconst server = http.createServer((req, res) => {\n  res.setHeader(\"Content-Type\", \"application/json\");\n  if (req.url === \"/health\") {\n    res.writeHead(200);\n    return res.end(JSON.stringify({ status: \"ok\", version }));\n  }\n  if (req.url === \"/api/items\") {\n    res.writeHead(200);\n    return res.end(JSON.stringify({ version, items: [\"S3\", \"ECR\", \"App Runner\"] }));\n  }\n  res.writeHead(404);\n  res.end(JSON.stringify({ error: \"Not found\" }));\n});\n\nserver.listen(port, \"0.0.0.0\", () => {\n  console.log(`Node API ${version} listening on :${port}`);\n});\nEOF\ncat <<'EOF' > Dockerfile\nFROM node:22-alpine\nWORKDIR /app\nCOPY server.mjs ./\nUSER node\nEXPOSE 8080\nCMD [\"node\", \"server.mjs\"]\nEOF",
+      "cliCommandPowerShell": "New-Item -ItemType Directory -Force aws-node-api | Out-Null; Set-Location aws-node-api\n@'\nimport http from \"node:http\";\nconst port = Number(process.env.PORT) || 8080;\nconst version = process.env.APP_VERSION || \"v1\";\nconst server = http.createServer((req, res) => {\n  res.setHeader(\"Content-Type\", \"application/json\");\n  if (req.url === \"/health\") { res.writeHead(200); return res.end(JSON.stringify({ status: \"ok\", version })); }\n  if (req.url === \"/api/items\") { res.writeHead(200); return res.end(JSON.stringify({ version, items: [\"S3\", \"ECR\", \"App Runner\"] })); }\n  res.writeHead(404); res.end(JSON.stringify({ error: \"Not found\" }));\n});\nserver.listen(port, \"0.0.0.0\", () => console.log(`Node API ${version} listening on :${port}`));\n'@ | Set-Content server.mjs\n@'\nFROM node:22-alpine\nWORKDIR /app\nCOPY server.mjs ./\nUSER node\nEXPOSE 8080\nCMD [\"node\", \"server.mjs\"]\n'@ | Set-Content Dockerfile",
+      "expectedResult": {
+        "console": "Folder `aws-node-api` contains `server.mjs` and `Dockerfile`.",
+        "cli": "Both files are created without errors."
+      },
+      "hint": "Binding to `0.0.0.0` (not `127.0.0.1`) is critical inside Docker—otherwise App Runner's health checker cannot reach the container.",
+      "commonError": {
+        "message": "Connection refused when curling container",
+        "cause": "Server bound to `localhost`/`127.0.0.1` instead of `0.0.0.0`.",
+        "fix": "Ensure `server.listen(port, \"0.0.0.0\")` is set."
+      },
+      "placeholdersUsed": []
+    },
+    {
+      "id": "build-and-test-docker-local",
+      "title": "Build and test the Docker image locally (linux/amd64)",
+      "whatThisDoes": "Builds the container image for `linux/amd64` (the architecture AWS App Runner runs on), starts it locally, and tests `/health` and `/api/items`.",
+      "whyItMatters": "Always passing `--platform linux/amd64` prevents the #1 Apple Silicon (M1/M2/M3/M4) deployment bug where an ARM64 image crashes on AWS with `exec format error`.",
+      "consolePath": ["Local terminal", "docker build --platform linux/amd64", "curl localhost:8080/health"],
+      "consoleInstructions": [
+        "Run `docker build --platform linux/amd64 -t <prefix>node-api:v1 .` inside `aws-node-api`.",
+        "Start the container on port 8080 and test `http://localhost:8080/health` and `/api/items`.",
+        "Stop the local test container once verified."
+      ],
+      "consoleLink": "https://docs.docker.com/reference/cli/docker/buildx/build/",
+      "cliCommand": "docker build --platform linux/amd64 -t <prefix>node-api:v1 . && \\\ndocker run -d --rm --name node-api-test -p 8080:8080 <prefix>node-api:v1 && \\\nsleep 2 && \\\ncurl -s http://localhost:8080/health && echo \"\" && \\\ncurl -s http://localhost:8080/api/items && echo \"\" && \\\ndocker stop node-api-test",
+      "cliCommandPowerShell": "docker build --platform linux/amd64 -t <prefix>node-api:v1 .; `\ndocker run -d --rm --name node-api-test -p 8080:8080 <prefix>node-api:v1; `\nStart-Sleep -Seconds 2; `\n(Invoke-WebRequest http://localhost:8080/health).Content; `\n(Invoke-WebRequest http://localhost:8080/api/items).Content; `\ndocker stop node-api-test",
+      "expectedResult": {
+        "console": "Docker builds cleanly and both `/health` and `/api/items` return JSON.",
+        "cli": "Prints `{\"status\":\"ok\",\"version\":\"v1\"}` and `{\"version\":\"v1\",\"items\":[\"S3\",\"ECR\",\"App Runner\"]}`."
+      },
+      "hint": "If port 8080 is already busy on your laptop, map `-p 8089:8080` and curl `localhost:8089`.",
+      "commonError": {
+        "message": "Cannot connect to the Docker daemon",
+        "cause": "Docker Desktop is not running.",
+        "fix": "Start Docker Desktop and wait until the whale icon shows 'Engine running'."
+      },
+      "placeholdersUsed": ["<prefix>"]
+    },
+    {
+      "id": "create-ecr-repo",
+      "title": "Create a private Amazon ECR repository",
+      "whatThisDoes": "Creates a private container registry `<prefix>node-api` in `<region>` with automatic vulnerability scanning on push.",
+      "whyItMatters": "Amazon ECR stores your Docker images privately inside your AWS account so App Runner or ECS can pull them rapidly over the AWS internal network.",
+      "consolePath": ["Amazon ECR", "Private registry", "Repositories", "Create repository"],
+      "consoleInstructions": [
+        "Open **Amazon ECR** in `<region>`.",
+        "Click **Create repository** under **Private**.",
+        "Set Repository name to `<prefix>node-api`.",
+        "Enable **Scan on push** (optional, free basic scanning) and click **Create**."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/ecr/repositories",
+      "cliCommand": "aws ecr create-repository \\\n  --repository-name <prefix>node-api \\\n  --image-scanning-configuration scanOnPush=true \\\n  --region <region> \\\n  --query \"repository.repositoryUri\" --output text",
+      "cliCommandPowerShell": "aws ecr create-repository `\n  --repository-name <prefix>node-api `\n  --image-scanning-configuration scanOnPush=true `\n  --region <region> `\n  --query \"repository.repositoryUri\" --output text",
+      "expectedResult": {
+        "console": "`<prefix>node-api` appears in ECR Private repositories.",
+        "cli": "Prints `<account-id>.dkr.ecr.<region>.amazonaws.com/<prefix>node-api`."
+      },
+      "hint": "Notice the ECR repository URI format: `<account-id>.dkr.ecr.<region>.amazonaws.com/<repo-name>`.",
+      "commonError": {
+        "message": "RepositoryAlreadyExistsException",
+        "cause": "A repository with that name already exists in `<region>`.",
+        "fix": "Skip to Step 4 and push directly to the existing repository."
+      },
+      "placeholdersUsed": ["<prefix>", "<region>", "<account-id>"]
+    },
+    {
+      "id": "push-image-to-ecr",
+      "title": "Authenticate Docker to ECR, tag, and push your image",
+      "whatThisDoes": "Logs Docker into your private ECR registry using a temporary 12-hour token, tags `<prefix>node-api:v1`, and pushes it to ECR.",
+      "whyItMatters": "ECR uses short-lived IAM-backed tokens (`get-login-password`) instead of static Docker passwords, keeping your registry secure.",
+      "consolePath": ["Amazon ECR", "Repositories", "<prefix>node-api", "View push commands"],
+      "consoleInstructions": [
+        "Open `<prefix>node-api` in ECR and click **View push commands** to verify the exact registry URI.",
+        "Run the `aws ecr get-login-password` login, `docker tag`, and `docker push` commands in your terminal.",
+        "Refresh the ECR repository page to confirm image tag `v1` appears."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/ecr/repositories",
+      "cliCommand": "aws ecr get-login-password --region <region> | \\\n  docker login --username AWS --password-stdin <account-id>.dkr.ecr.<region>.amazonaws.com && \\\ndocker tag <prefix>node-api:v1 <account-id>.dkr.ecr.<region>.amazonaws.com/<prefix>node-api:v1 && \\\ndocker push <account-id>.dkr.ecr.<region>.amazonaws.com/<prefix>node-api:v1",
+      "cliCommandPowerShell": "aws ecr get-login-password --region <region> | docker login --username AWS --password-stdin <account-id>.dkr.ecr.<region>.amazonaws.com; `\ndocker tag <prefix>node-api:v1 <account-id>.dkr.ecr.<region>.amazonaws.com/<prefix>node-api:v1; `\ndocker push <account-id>.dkr.ecr.<region>.amazonaws.com/<prefix>node-api:v1",
+      "expectedResult": {
+        "console": "Image tag `v1` appears in the `<prefix>node-api` ECR repository with its digest and size (~50 MB).",
+        "cli": "Terminal prints `Login Succeeded` followed by layer push progress and `v1: digest: sha256:...`."
+      },
+      "hint": "Make sure `<account-id>` is saved in Settings so the ECR URI fills automatically.",
+      "commonError": {
+        "message": "denied: Your authorization token has expired / no basic auth credentials",
+        "cause": "Docker wasn't logged into the exact `<region>` registry URI.",
+        "fix": "Re-run the `aws ecr get-login-password` command ensuring `--region` matches the URI."
+      },
+      "placeholdersUsed": ["<prefix>", "<region>", "<account-id>"]
+    },
+    {
+      "id": "create-apprunner-ecr-role",
+      "title": "Create an IAM access role for App Runner to pull from ECR",
+      "whatThisDoes": "Creates `<prefix>apprunner-ecr-role` trusted by `build.apprunner.amazonaws.com` with AWS's managed `AWSAppRunnerServicePolicyForECRAccess` policy.",
+      "whyItMatters": "Your ECR repository is private—App Runner needs an explicit IAM role to authenticate and pull your Node.js container image during deployments.",
+      "consolePath": ["IAM", "Roles", "Create role", "Custom trust policy"],
+      "consoleInstructions": [
+        "Open **IAM → Roles → Create role**.",
+        "Choose **Custom trust policy** allowing principal `build.apprunner.amazonaws.com` to call `sts:AssumeRole`.",
+        "Attach managed policy `AWSAppRunnerServicePolicyForECRAccess`.",
+        "Name the role `<prefix>apprunner-ecr-role` and click **Create role**."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/iam/home#/roles",
+      "cliCommand": "aws iam create-role \\\n  --role-name <prefix>apprunner-ecr-role \\\n  --assume-role-policy-document '{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"build.apprunner.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}' && \\\naws iam attach-role-policy \\\n  --role-name <prefix>apprunner-ecr-role \\\n  --policy-arn arn:aws:iam::aws:policy/service-role/AWSAppRunnerServicePolicyForECRAccess",
+      "cliCommandPowerShell": "aws iam create-role `\n  --role-name <prefix>apprunner-ecr-role `\n  --assume-role-policy-document '{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"build.apprunner.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}'; `\naws iam attach-role-policy `\n  --role-name <prefix>apprunner-ecr-role `\n  --policy-arn arn:aws:iam::aws:policy/service-role/AWSAppRunnerServicePolicyForECRAccess",
+      "expectedResult": {
+        "console": "Role `<prefix>apprunner-ecr-role` appears in IAM Roles with `AWSAppRunnerServicePolicyForECRAccess` attached.",
+        "cli": "JSON output displaying the new role ARN: `arn:aws:iam::<account-id>:role/<prefix>apprunner-ecr-role`."
+      },
+      "hint": "Wait ~10 seconds after creating the IAM role before creating the App Runner service so IAM propagation completes.",
+      "commonError": {
+        "message": "InvalidRequestException: App Runner cannot assume the access role",
+        "cause": "IAM propagation takes ~10 seconds, or the trust policy used `apprunner.amazonaws.com` instead of `build.apprunner.amazonaws.com`.",
+        "fix": "Ensure the trust principal is `build.apprunner.amazonaws.com` and retry after 10 seconds."
+      },
+      "placeholdersUsed": ["<prefix>", "<account-id>"]
+    },
+    {
+      "id": "create-apprunner-service",
+      "title": "Deploy the Node.js API on AWS App Runner",
+      "whatThisDoes": "Creates an App Runner service (`<prefix>node-api`) running your `:v1` ECR image on port `8080` with an HTTP `/health` check and a managed HTTPS endpoint.",
+      "whyItMatters": "App Runner provisions load balancing, TLS certificates, auto-scaling, and container orchestration automatically—giving you a production HTTPS Node.js backend in ~3 minutes.",
+      "consolePath": ["AWS App Runner", "Services", "Create service", "Container registry → Amazon ECR"],
+      "consoleInstructions": [
+        "Open **AWS App Runner** in `<region>` and click **Create service**.",
+        "Choose **Container registry → Amazon ECR**, browse and pick `<prefix>node-api:v1`.",
+        "Under **ECR access role**, select `<prefix>apprunner-ecr-role`.",
+        "Click **Next**, name the service `<prefix>node-api`, set **CPU: 0.25 vCPU**, **Memory: 0.5 GB**, **Port: 8080**, and add environment variable `APP_VERSION=v1`.",
+        "Under **Health check**, choose **HTTP** with path `/health`.",
+        "Click **Next → Create & deploy** and wait ~2–4 minutes for status **Running**."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/apprunner/home",
+      "cliCommand": "aws apprunner create-service \\\n  --service-name <prefix>node-api \\\n  --region <region> \\\n  --source-configuration '{\"AuthenticationConfiguration\":{\"AccessRoleArn\":\"arn:aws:iam::<account-id>:role/<prefix>apprunner-ecr-role\"},\"AutoDeploymentsEnabled\":false,\"ImageRepository\":{\"ImageIdentifier\":\"<account-id>.dkr.ecr.<region>.amazonaws.com/<prefix>node-api:v1\",\"ImageRepositoryType\":\"ECR\",\"ImageConfiguration\":{\"Port\":\"8080\",\"RuntimeEnvironmentVariables\":{\"APP_VERSION\":\"v1\",\"NODE_ENV\":\"production\"}}}}' \\\n  --instance-configuration '{\"Cpu\":\"256\",\"Memory\":\"512\"}' \\\n  --health-check-configuration '{\"Protocol\":\"HTTP\",\"Path\":\"/health\",\"Interval\":10,\"Timeout\":5,\"HealthyThreshold\":1,\"UnhealthyThreshold\":5}' \\\n  --query \"Service.{ServiceArn:ServiceArn,ServiceUrl:ServiceUrl,Status:Status}\"",
+      "cliCommandPowerShell": "aws apprunner create-service `\n  --service-name <prefix>node-api `\n  --region <region> `\n  --source-configuration '{\"AuthenticationConfiguration\":{\"AccessRoleArn\":\"arn:aws:iam::<account-id>:role/<prefix>apprunner-ecr-role\"},\"AutoDeploymentsEnabled\":false,\"ImageRepository\":{\"ImageIdentifier\":\"<account-id>.dkr.ecr.<region>.amazonaws.com/<prefix>node-api:v1\",\"ImageRepositoryType\":\"ECR\",\"ImageConfiguration\":{\"Port\":\"8080\",\"RuntimeEnvironmentVariables\":{\"APP_VERSION\":\"v1\",\"NODE_ENV\":\"production\"}}}}' `\n  --instance-configuration '{\"Cpu\":\"256\",\"Memory\":\"512\"}' `\n  --health-check-configuration '{\"Protocol\":\"HTTP\",\"Path\":\"/health\",\"Interval\":10,\"Timeout\":5,\"HealthyThreshold\":1,\"UnhealthyThreshold\":5}' `\n  --query \"Service.{ServiceArn:ServiceArn,ServiceUrl:ServiceUrl,Status:Status}\"",
+      "expectedResult": {
+        "console": "Service transitions from `OPERATION_IN_PROGRESS` to green **Running** and displays a live `https://<apprunner-url>` domain.",
+        "cli": "JSON output showing `ServiceArn`, `ServiceUrl`, and `Status: \"OPERATION_IN_PROGRESS\"`."
+      },
+      "hint": "Using `256` (0.25 vCPU) and `512` (0.5 GB) is the smallest, cheapest App Runner tier—plenty for a Node.js API.",
+      "commonError": {
+        "message": "Health check failed on port 8080",
+        "cause": "Either the image was built for ARM64 instead of `linux/amd64`, or `server.mjs` didn't listen on `0.0.0.0:8080`.",
+        "fix": "Inspect Application Logs in the App Runner Logs tab and verify Step 2 built with `--platform linux/amd64`."
+      },
+      "costNote": "App Runner bills per hour while Running (~$0.01/hr for 0.25 vCPU / 0.5 GB). Delete the service in cleanup when finished.",
+      "placeholdersUsed": ["<prefix>", "<region>", "<account-id>"]
+    },
+    {
+      "id": "verify-live-nodejs-api",
+      "title": "Verify your live HTTPS Node.js API & check logs",
+      "whatThisDoes": "Calls your public HTTPS App Runner `/health` and `/api/items` endpoints and checks service status.",
+      "whyItMatters": "Confirming HTTPS responses and reviewing App Runner's Event + Application logs proves your backend is reachable, healthy, and observable in production.",
+      "consolePath": ["AWS App Runner", "Services", "<prefix>node-api", "Default domain & Logs"],
+      "consoleInstructions": [
+        "Once status is **Running**, copy the **Default domain** (`https://<apprunner-url>`).",
+        "Open `https://<apprunner-url>/health` and `https://<apprunner-url>/api/items` in your browser.",
+        "Click the **Logs** tab to inspect `Application logs` showing `Node API v1 listening on :8080`."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/apprunner/home",
+      "cliCommand": "curl -s https://<apprunner-url>/health && echo \"\" && \\\ncurl -s https://<apprunner-url>/api/items && echo \"\"",
+      "cliCommandPowerShell": "(Invoke-WebRequest https://<apprunner-url>/health).Content; `\n(Invoke-WebRequest https://<apprunner-url>/api/items).Content",
+      "expectedResult": {
+        "console": "Browser renders valid JSON over HTTPS with a trusted TLS padlock.",
+        "cli": "Prints `{\"status\":\"ok\",\"version\":\"v1\"}` and `{\"version\":\"v1\",\"items\":[\"S3\",\"ECR\",\"App Runner\"]}`."
+      },
+      "hint": "If you get a 404 on `/`, remember our routes are `/health` and `/api/items`.",
+      "commonError": {
+        "message": "Could not resolve host or 503 Service Unavailable",
+        "cause": "App Runner is still in `OPERATION_IN_PROGRESS`.",
+        "fix": "Check status with `aws apprunner describe-service --service-arn <service-arn> --region <region> --query Service.Status` and wait for `RUNNING`."
+      },
+      "placeholdersUsed": ["<apprunner-url>"]
+    },
+    {
+      "id": "redeploy-nodejs-v2",
+      "title": "Ship a zero-downtime v2 release",
+      "whatThisDoes": "Updates `APP_VERSION` to `v2` (and pushes a `:v2` image) via `update-service`, triggering a rolling zero-downtime deployment on App Runner.",
+      "whyItMatters": "App Runner spins up the new container, verifies `/health` passes, shifts traffic seamlessly, and only then drains the old container—so users experience zero downtime.",
+      "consolePath": ["AWS App Runner", "Services", "<prefix>node-api", "Configuration", "Edit"],
+      "consoleInstructions": [
+        "Build and push `<prefix>node-api:v2` to ECR (or update the `APP_VERSION` environment variable to `v2`).",
+        "In App Runner → **Configuration → Configure service → Edit**, change `APP_VERSION` to `v2` and click **Save changes**.",
+        "Wait ~2 minutes and curl `https://<apprunner-url>/health` to confirm `\"version\":\"v2\"`."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/apprunner/home",
+      "cliCommand": "aws apprunner update-service \\\n  --service-arn <service-arn> \\\n  --region <region> \\\n  --source-configuration '{\"AuthenticationConfiguration\":{\"AccessRoleArn\":\"arn:aws:iam::<account-id>:role/<prefix>apprunner-ecr-role\"},\"AutoDeploymentsEnabled\":false,\"ImageRepository\":{\"ImageIdentifier\":\"<account-id>.dkr.ecr.<region>.amazonaws.com/<prefix>node-api:v1\",\"ImageRepositoryType\":\"ECR\",\"ImageConfiguration\":{\"Port\":\"8080\",\"RuntimeEnvironmentVariables\":{\"APP_VERSION\":\"v2\",\"NODE_ENV\":\"production\"}}}}' \\\n  --query \"Service.Status\"",
+      "cliCommandPowerShell": "aws apprunner update-service `\n  --service-arn <service-arn> `\n  --region <region> `\n  --source-configuration '{\"AuthenticationConfiguration\":{\"AccessRoleArn\":\"arn:aws:iam::<account-id>:role/<prefix>apprunner-ecr-role\"},\"AutoDeploymentsEnabled\":false,\"ImageRepository\":{\"ImageIdentifier\":\"<account-id>.dkr.ecr.<region>.amazonaws.com/<prefix>node-api:v1\",\"ImageRepositoryType\":\"ECR\",\"ImageConfiguration\":{\"Port\":\"8080\",\"RuntimeEnvironmentVariables\":{\"APP_VERSION\":\"v2\",\"NODE_ENV\":\"production\"}}}}' `\n  --query \"Service.Status\"",
+      "expectedResult": {
+        "console": "Event log shows deployment succeeded and `https://<apprunner-url>/health` returns `{\"status\":\"ok\",\"version\":\"v2\"}`.",
+        "cli": "Returns `\"OPERATION_IN_PROGRESS\"`; once `RUNNING`, curling `/health` returns `\"version\":\"v2\"`."
+      },
+      "hint": "If you enable `AutoDeploymentsEnabled: true`, simply pushing a new image to `:latest` in ECR triggers an automatic App Runner redeploy!",
+      "commonError": {
+        "message": "InvalidStateException: Service is currently in OPERATION_IN_PROGRESS",
+        "cause": "Previous deployment hasn't finished yet.",
+        "fix": "Wait until status is `RUNNING` before calling `update-service`."
+      },
+      "placeholdersUsed": ["<service-arn>", "<region>", "<account-id>", "<prefix>"]
+    }
+  ],
+  "cleanup": [
+    {
+      "id": "delete-apprunner-service",
+      "resource": "AWS App Runner Service (Stops hourly billing!)",
+      "description": "Delete `<prefix>node-api` App Runner service immediately to stop all compute/memory charges.",
+      "cliCommand": "aws apprunner delete-service --service-arn <service-arn> --region <region>",
+      "cliCommandPowerShell": "aws apprunner delete-service --service-arn <service-arn> --region <region>",
+      "consolePath": ["AWS App Runner", "Services", "Select <prefix>node-api", "Actions", "Delete"],
+      "consoleVerify": "Refresh App Runner Services and confirm `<prefix>node-api` is deleted."
+    },
+    {
+      "id": "delete-ecr-repo",
+      "resource": "Amazon ECR Repository & Container Images",
+      "description": "Force-delete `<prefix>node-api` and all pushed Docker image layers.",
+      "cliCommand": "aws ecr delete-repository --repository-name <prefix>node-api --force --region <region>",
+      "cliCommandPowerShell": "aws ecr delete-repository --repository-name <prefix>node-api --force --region <region>",
+      "consolePath": ["Amazon ECR", "Repositories", "Select <prefix>node-api", "Delete"],
+      "consoleVerify": "`<prefix>node-api` no longer appears in ECR Repositories."
+    },
+    {
+      "id": "delete-apprunner-iam-role",
+      "resource": "IAM ECR Access Role",
+      "description": "Detach the policy and delete `<prefix>apprunner-ecr-role`.",
+      "cliCommand": "aws iam detach-role-policy --role-name <prefix>apprunner-ecr-role --policy-arn arn:aws:iam::aws:policy/service-role/AWSAppRunnerServicePolicyForECRAccess && \\\naws iam delete-role --role-name <prefix>apprunner-ecr-role",
+      "cliCommandPowerShell": "aws iam detach-role-policy --role-name <prefix>apprunner-ecr-role --policy-arn arn:aws:iam::aws:policy/service-role/AWSAppRunnerServicePolicyForECRAccess; `\naws iam delete-role --role-name <prefix>apprunner-ecr-role",
+      "consolePath": ["IAM", "Roles", "Select <prefix>apprunner-ecr-role", "Delete"],
+      "consoleVerify": "`<prefix>apprunner-ecr-role` is removed from IAM Roles."
+    }
+  ],
+  "interviewSummary": {
+    "oneLiner": "Containerize the Node.js API with a non-root `Dockerfile` and `/health` route, build for `linux/amd64`, push to private Amazon ECR, grant App Runner an IAM ECR access role, and deploy with managed HTTPS, health checks, and zero-downtime rolling updates.",
+    "flowSteps": [
+      "Write Node.js API binding to `0.0.0.0:$PORT` with `GET /health` + non-root `Dockerfile`",
+      "Build & test locally with `--platform linux/amd64` (avoids ARM64 mismatch)",
+      "Create private Amazon ECR repo with scan-on-push",
+      "Authenticate Docker (`aws ecr get-login-password`), tag, and push to ECR",
+      "Create IAM role trusted by `build.apprunner.amazonaws.com` for ECR pull",
+      "Create App Runner service (port 8080, `/health` check, env vars, auto-HTTPS)",
+      "Verify HTTPS endpoints & CloudWatch Application Logs",
+      "Ship v2 via rolling zero-downtime `update-service` (or ECR auto-deploy)",
+      "Cleanup: delete App Runner service first (stops hourly billing), then ECR & IAM role"
+    ],
+    "keyTalkingPoints": [
+      "App Runner handles load balancing, TLS certs, auto-scaling, and zero-downtime health-checked rollouts without managing EC2 or ALBs.",
+      "Always bind to `0.0.0.0` (not `localhost`) and build `--platform linux/amd64` when deploying from Apple Silicon Macs.",
+      "For complex microservices/VPC networking or custom sidecars, graduate from App Runner to ECS Fargate + ALB."
+    ]
+  },
+  "lastVerified": "2026-12-05"
+}

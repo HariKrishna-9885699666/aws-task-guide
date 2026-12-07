@@ -1,0 +1,193 @@
+{
+  "id": "s3-bucket-upload",
+  "order": 1,
+  "title": "Create an S3 bucket, upload a file, and delete it",
+  "category": "Storage",
+  "goal": "Create a private Amazon S3 bucket, upload and verify a file, and cleanly remove everything.",
+  "whatYouWillBuild": "You will provision a private S3 bucket using your custom resource prefix, upload a sample text file from your machine, confirm the object exists via both the Console and CLI, and then empty and delete the bucket so zero storage remains.",
+  "difficulty": "Beginner",
+  "estimatedMinutes": 15,
+  "costLabel": "Free tier eligible",
+  "services": ["Amazon S3"],
+  "prerequisites": [
+    {
+      "id": "aws-account",
+      "label": "Signed in to your AWS account in the Console (preferably as an IAM user, not root)"
+    },
+    {
+      "id": "region-selected",
+      "label": "Chosen AWS region selected in Settings and in the top-right corner of the AWS Console"
+    },
+    {
+      "id": "aws-cli",
+      "label": "AWS CLI v2 installed and configured with `aws configure`",
+      "linkUrl": "https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html",
+      "linkText": "Install AWS CLI"
+    }
+  ],
+  "inputs": [
+    {
+      "placeholder": "<prefix>",
+      "description": "Your naming prefix from Settings so resources are easy to spot during cleanup.",
+      "sampleValue": "awsguide-",
+      "settingKey": "prefix"
+    },
+    {
+      "placeholder": "<region>",
+      "description": "Target AWS region where the S3 bucket will live.",
+      "sampleValue": "ap-south-1",
+      "settingKey": "region"
+    },
+    {
+      "placeholder": "<unique-suffix>",
+      "description": "A short random string (like 4821) because S3 bucket names must be globally unique across all AWS accounts.",
+      "sampleValue": "4821"
+    }
+  ],
+  "steps": [
+    {
+      "id": "create-bucket",
+      "title": "Create a private S3 bucket",
+      "whatThisDoes": "Creates a brand-new S3 bucket in your chosen region with all public access blocked by default.",
+      "whyItMatters": "S3 bucket names share a single global namespace across every AWS customer in the world. Adding a prefix and a unique suffix prevents collisions, while keeping Block Public Access enabled protects your files from accidental exposure.",
+      "consolePath": ["S3", "Buckets", "Create bucket", "General configuration"],
+      "consoleInstructions": [
+        "Open the Amazon S3 console and verify your region in the top-right navigation bar.",
+        "Click the orange **Create bucket** button.",
+        "Under **Bucket name**, enter `<prefix>demo-bucket-<unique-suffix>` (lowercase letters, numbers, and hyphens only).",
+        "Leave **Block all public access** checked (default).",
+        "Scroll to the bottom and click **Create bucket**."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/s3/home",
+      "cliCommand": "aws s3api create-bucket \\\n  --bucket <prefix>demo-bucket-<unique-suffix> \\\n  --region <region> \\\n  --create-bucket-configuration LocationConstraint=<region>",
+      "cliCommandPowerShell": "aws s3api create-bucket `\n  --bucket <prefix>demo-bucket-<unique-suffix> `\n  --region <region> `\n  --create-bucket-configuration LocationConstraint=<region>",
+      "expectedResult": {
+        "console": "A green banner displays 'Successfully created bucket' and your new bucket appears in the Buckets table.",
+        "cli": "JSON output containing a \"Location\" field pointing to your new bucket URL."
+      },
+      "hint": "If you are using us-east-1, omit the --create-bucket-configuration flag; all other regions like ap-south-1 require it.",
+      "commonError": {
+        "message": "BucketAlreadyExists: The requested bucket name is not available.",
+        "cause": "Another AWS account somewhere in the world already owns that exact bucket name.",
+        "fix": "Change <unique-suffix> to a different 4-6 digit number or word and retry."
+      },
+      "placeholdersUsed": ["<prefix>", "<region>", "<unique-suffix>"]
+    },
+    {
+      "id": "create-sample-file",
+      "title": "Create a sample file locally",
+      "whatThisDoes": "Creates a tiny local text file named `hello-aws.txt` that you will upload to your bucket in the next step.",
+      "whyItMatters": "Testing with a harmless, identifiable file lets you verify upload, listing, and download permissions before handling real application assets.",
+      "consolePath": ["Local terminal or text editor", "Save hello-aws.txt"],
+      "consoleInstructions": [
+        "Open any plain text editor (or your terminal) on your computer.",
+        "Create a file named `hello-aws.txt` containing the text: `Hello from AWS Task Guide!`",
+        "Remember the folder where you saved it so you can pick it in the S3 upload dialog."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/s3/home",
+      "cliCommand": "echo \"Hello from AWS Task Guide!\" > hello-aws.txt && ls -lh hello-aws.txt",
+      "cliCommandPowerShell": "Set-Content -Path hello-aws.txt -Value \"Hello from AWS Task Guide!\"; Get-Item hello-aws.txt",
+      "expectedResult": {
+        "console": "You have a file named hello-aws.txt (~27 bytes) ready on your machine.",
+        "cli": "The terminal prints the file listing showing hello-aws.txt with a non-zero size."
+      },
+      "hint": "Run `pwd` (or `Get-Location` in PowerShell) so you know which directory holds `hello-aws.txt`.",
+      "commonError": {
+        "message": "Permission denied when writing hello-aws.txt",
+        "cause": "Your terminal is currently in a read-only system directory.",
+        "fix": "Run `cd ~` (or `cd $HOME`) to move to your home directory, then create the file again."
+      },
+      "placeholdersUsed": []
+    },
+    {
+      "id": "upload-object",
+      "title": "Upload the file to your S3 bucket",
+      "whatThisDoes": "Copies `hello-aws.txt` from your machine into your S3 bucket as an object.",
+      "whyItMatters": "S3 stores files as objects identified by a key (the path inside the bucket). Knowing `aws s3 cp` is the foundation for backups, build artifacts, and static assets.",
+      "consolePath": ["S3", "Buckets", "<prefix>demo-bucket-<unique-suffix>", "Upload"],
+      "consoleInstructions": [
+        "Click your bucket name `<prefix>demo-bucket-<unique-suffix>` in the S3 Buckets list.",
+        "Click **Upload**.",
+        "Click **Add files** and select `hello-aws.txt` from your computer.",
+        "Click the orange **Upload** button at the bottom of the page."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/s3/home",
+      "cliCommand": "aws s3 cp hello-aws.txt s3://<prefix>demo-bucket-<unique-suffix>/hello-aws.txt --region <region>",
+      "cliCommandPowerShell": "aws s3 cp hello-aws.txt s3://<prefix>demo-bucket-<unique-suffix>/hello-aws.txt --region <region>",
+      "expectedResult": {
+        "console": "Upload status shows 'Succeeded' with 100% progress and hello-aws.txt listed under Objects.",
+        "cli": "Terminal prints: upload: ./hello-aws.txt to s3://<prefix>demo-bucket-<unique-suffix>/hello-aws.txt"
+      },
+      "hint": "Make sure you run the CLI command from the same folder where you created hello-aws.txt.",
+      "commonError": {
+        "message": "The user-provided path hello-aws.txt does not exist.",
+        "cause": "The terminal's current working directory doesn't contain hello-aws.txt.",
+        "fix": "Use `ls` to verify the file is present or pass the full path to the file."
+      },
+      "costNote": "Free tier eligible (5 GB standard storage, 2,000 PUT requests/month), but check current limits. Deleting the bucket in cleanup stops any storage billing.",
+      "placeholdersUsed": ["<prefix>", "<region>", "<unique-suffix>"]
+    },
+    {
+      "id": "verify-object",
+      "title": "List and inspect the uploaded object",
+      "whatThisDoes": "Confirms your file is stored in S3 and shows its size, timestamp, and storage class.",
+      "whyItMatters": "Verifying state with read-only commands builds confidence before scripting automated deployments or debugging missing assets.",
+      "consolePath": ["S3", "Buckets", "<prefix>demo-bucket-<unique-suffix>", "Objects", "hello-aws.txt"],
+      "consoleInstructions": [
+        "Open your bucket and click the **Objects** tab.",
+        "Click `hello-aws.txt` to open its overview panel.",
+        "Inspect the **Object URL**, **Size**, and **Storage class** (Standard)."
+      ],
+      "consoleLink": "https://console.aws.amazon.com/s3/home",
+      "cliCommand": "aws s3 ls s3://<prefix>demo-bucket-<unique-suffix>/ --region <region>",
+      "cliCommandPowerShell": "aws s3 ls s3://<prefix>demo-bucket-<unique-suffix>/ --region <region>",
+      "expectedResult": {
+        "console": "The object overview displays hello-aws.txt with size ~27 B and Standard storage class.",
+        "cli": "One output line showing date, time, byte size, and `hello-aws.txt`."
+      },
+      "hint": "Notice that clicking the Object URL in your browser returns AccessDenied—that proves Block Public Access is working!",
+      "commonError": {
+        "message": "AccessDenied when calling ListObjectsV2",
+        "cause": "Your IAM user lacks `s3:ListBucket` permission on this bucket.",
+        "fix": "Ensure your IAM user has S3 permissions or verify which AWS CLI profile is active with `aws sts get-caller-identity`."
+      },
+      "placeholdersUsed": ["<prefix>", "<region>", "<unique-suffix>"]
+    }
+  ],
+  "cleanup": [
+    {
+      "id": "empty-and-delete-bucket",
+      "resource": "S3 Bucket & Uploaded Object",
+      "description": "Remove hello-aws.txt and delete the S3 bucket completely.",
+      "cliCommand": "aws s3 rb s3://<prefix>demo-bucket-<unique-suffix> --force --region <region>",
+      "cliCommandPowerShell": "aws s3 rb s3://<prefix>demo-bucket-<unique-suffix> --force --region <region>",
+      "consolePath": ["S3", "Buckets", "Select bucket", "Empty", "Delete"],
+      "consoleVerify": "Refresh the S3 Buckets list and confirm `<prefix>demo-bucket-<unique-suffix>` is no longer present."
+    },
+    {
+      "id": "remove-local-file",
+      "resource": "Local sample file",
+      "description": "Delete the temporary `hello-aws.txt` file from your computer.",
+      "cliCommand": "rm -f hello-aws.txt",
+      "cliCommandPowerShell": "Remove-Item -Force -ErrorAction SilentlyContinue hello-aws.txt",
+      "consolePath": ["Local machine", "Delete hello-aws.txt"],
+      "consoleVerify": "Run `ls hello-aws.txt` and confirm the file no longer exists."
+    }
+  ],
+  "interviewSummary": {
+    "oneLiner": "Create a globally unique private S3 bucket with Block Public Access enabled, upload objects via Console or `aws s3 cp`, verify metadata/listing, and empty before deleting.",
+    "flowSteps": [
+      "Create private S3 bucket (globally unique name + region)",
+      "Keep Block Public Access ON by default",
+      "Upload file (`aws s3 cp`) as an S3 object",
+      "Verify object with `aws s3 ls` & confirm direct URL is blocked",
+      "Empty objects and delete bucket (`aws s3 rb --force`)"
+    ],
+    "keyTalkingPoints": [
+      "S3 bucket names are globally unique across all AWS accounts, while buckets live in a specific region.",
+      "S3 blocks public access by default; buckets must be emptied before deletion.",
+      "For `us-east-1`, `LocationConstraint` is omitted; all other regions require it."
+    ]
+  },
+  "lastVerified": "2026-12-05"
+}
